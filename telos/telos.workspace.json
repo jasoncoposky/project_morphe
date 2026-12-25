@@ -1,0 +1,49 @@
+{
+  "build": {
+    "artifact_kind": "lib",
+    "cpu": "generic",
+    "lto": true,
+    "opt_level": "O3"
+  },
+  "default_format": "sexpr",
+  "modules": [
+    {
+      "name": "morphe_hash",
+      "path": "modules/morphe_hash.telos"
+    },
+    {
+      "name": "morphe_hex",
+      "path": "modules/morphe_hex.telos"
+    },
+    {
+      "name": "morphe_key_tag",
+      "path": "modules/morphe_key_tag.telos"
+    },
+    {
+      "name": "morphe_node_layout",
+      "path": "modules/morphe_node_layout.telos"
+    },
+    {
+      "name": "morphe_btree_read",
+      "path": "modules/morphe_btree_read.telos"
+    },
+    {
+      "name": "morphe_node_write",
+      "path": "modules/morphe_node_write.telos"
+    },
+    {
+      "name": "morphe_btree_write",
+      "path": "modules/morphe_btree_write.telos"
+    },
+    {
+      "name": "morphe_btree_fast",
+      "path": "modules/morphe_btree_fast.telos"
+    },
+    {
+      "name": "morphe_iter",
+      "path": "modules/morphe_iter.telos"
+    }
+  ],
+  "schema_version": 1,
+  "workspace_name": "morphe_telos"
+}
