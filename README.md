@@ -52,7 +52,7 @@ telos ws verify --dir telos
 | :--- | :--- | :--- |
 | **Morphe** | `project_morphe` (`morphe::morphe`) | Telos-verified, zero-copy mutable B-tree binary format & C++20 API (`<morphe/morphe.hpp>`) |
 | **MorpheKV** | `project_morphekv` (`morphekv::engine`) | Telos-native persistent geo-distributed key-value store with direct append-only WAL & zero-copy shard scans |
-| **MorpheKVG** | `l3kvg` (`morphekvg::engine`) | Federated sharded property graph mesh with bifurcated native adjacency substrate & SIMD filtering |
+| **MorpheKVG** | `project_morphekvg` (`morphekvg::engine`) | Telos-native federated sharded property graph mesh with bifurcated native adjacency substrate & SIMD filtering |
 | **Dendron** | `project_dendron` | Zero-allocation active-data compute substrate: AST/bytecode VM, zero-copy lenses, Active Objects & synthesis |
 | **Insight** | `project_insight` | Generalized code indexer, CFG/DFG/SDG static analysis (IFDS/IDE/Concurrency), and C++ → Telos migration bridge |
 | **Lithos** | `project_lithos` | Split-plane data management control plane with Merkle dataset versioning, POSIX/S3/iRODS access & policy sets |

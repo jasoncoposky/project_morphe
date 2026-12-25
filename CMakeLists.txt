@@ -218,6 +218,15 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR MORPHE_BUILD_TESTS)
 
     add_executable(morphe_benchmark benchmark/benchmark.cpp)
     target_link_libraries(morphe_benchmark PRIVATE morphe)
+
+    add_executable(bench_morphe_parity benchmark/bench_morphe_parity.cpp)
+    target_link_libraries(bench_morphe_parity PRIVATE morphe)
+    if(_morphe_enable_telos)
+        target_compile_definitions(bench_morphe_parity PRIVATE LITE3CPP_USE_TELOS=1)
+    endif()
+    if(NOT MSVC)
+        target_compile_options(bench_morphe_parity PRIVATE -O3 -march=native)
+    endif()
 endif()
 
 if(MORPHE_BUILD_COMPARE_BENCHMARK)
