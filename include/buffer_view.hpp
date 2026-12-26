@@ -37,28 +37,36 @@ public:
       return false;
     if (!m_base)
       return true;
-    if (m_depth != other.m_depth)
-      return false;
-    if (m_depth < 0)
-      return m_current_value.value_offset == other.m_current_value.value_offset;
-    return m_stack[m_depth].offset == other.m_stack[other.m_depth].offset &&
-           m_stack[m_depth].key_index == other.m_stack[other.m_depth].key_index;
+    return m_current_value.value_offset == other.m_current_value.value_offset;
   }
   bool operator!=(const ViewIterator &other) const noexcept {
     return !(*this == other);
   }
 
 private:
-  struct Frame {
-    size_t offset = 0;
-    int key_index = 0;
+  struct alignas(8) Frame {
+    uint64_t offset = 0;
+    int64_t key_index = 0;
   };
+  static_assert(sizeof(Frame) * (config::tree_height_max + 1) == 160,
+                "ViewIterator::m_stack must match Telos 160-byte stack layout");
+
+  struct BatchSlot {
+    uint64_t key_ofs = 0;
+    uint64_t key_len = 0;
+    uint64_t packed_val = 0;
+  };
+  static constexpr int kBatchCap = 16;
 
   const uint8_t *m_base = nullptr;
   size_t m_bound = 0;
   Frame m_stack[config::tree_height_max + 1]{};
   int m_depth = -1;
   bool m_is_array = false;
+  BatchSlot m_batch[kBatchCap]{};
+  int m_batch_pos = 0;
+  int m_batch_len = 0;
+  int m_batch_status = 1;
   value_type m_current_value{};
 
   void find_first() noexcept;
@@ -110,10 +118,35 @@ public:
                                    const HashedKey &key) const noexcept;
   std::optional<int64_t> try_get_i64(size_t ofs,
                                      const HashedKey &key) const noexcept;
+  std::optional<int64_t> try_get_i64_sv(size_t ofs,
+                                        std::string_view key) const noexcept;
+  template <typename S>
+    requires(!std::is_same_v<std::remove_cvref_t<S>, HashedKey> &&
+             std::is_convertible_v<const S &, std::string_view>)
+  std::optional<int64_t> try_get_i64(size_t ofs, const S &key) const noexcept {
+    if constexpr (std::is_pointer_v<std::remove_cvref_t<S>>) {
+      if (key == nullptr)
+        return try_get_i64_sv(ofs, std::string_view{});
+    }
+    return try_get_i64_sv(ofs, std::string_view(key));
+  }
   std::optional<double> try_get_f64(size_t ofs,
                                     const HashedKey &key) const noexcept;
   std::optional<std::string_view>
   try_get_str(size_t ofs, const HashedKey &key) const noexcept;
+  std::optional<std::string_view>
+  try_get_str_sv(size_t ofs, std::string_view key) const noexcept;
+  template <typename S>
+    requires(!std::is_same_v<std::remove_cvref_t<S>, HashedKey> &&
+             std::is_convertible_v<const S &, std::string_view>)
+  std::optional<std::string_view>
+  try_get_str(size_t ofs, const S &key) const noexcept {
+    if constexpr (std::is_pointer_v<std::remove_cvref_t<S>>) {
+      if (key == nullptr)
+        return try_get_str_sv(ofs, std::string_view{});
+    }
+    return try_get_str_sv(ofs, std::string_view(key));
+  }
   std::optional<std::span<const std::byte>>
   try_get_bytes(size_t ofs, const HashedKey &key) const noexcept;
   std::optional<size_t> try_get_obj(size_t ofs,

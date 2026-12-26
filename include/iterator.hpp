@@ -45,13 +45,24 @@ namespace lite3cpp {
         uint32_t m_initial_buffer_generation;
         uint32_t m_initial_node_generation = 0;
 
-        struct
-        {
-            size_t offset;
-            int key_index;
+        struct alignas(8) Frame {
+            uint64_t offset;
+            int64_t key_index;
         } m_stack[config::tree_height_max + 1];
+        static_assert(sizeof(m_stack) == 160, "Iterator::m_stack must match Telos 160-byte stack layout");
         int m_depth;
         bool m_is_array = false;
+
+        struct BatchSlot {
+            uint64_t key_ofs;
+            uint64_t key_len;
+            uint64_t packed_val;
+        };
+        static constexpr int kBatchCap = 16;
+        BatchSlot m_batch[kBatchCap]{};
+        int m_batch_pos = 0;
+        int m_batch_len = 0;
+        int m_batch_status = 1;
 
         value_type m_current_value{};
 

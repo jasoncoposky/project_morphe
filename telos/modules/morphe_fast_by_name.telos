@@ -1,0 +1,42 @@
+(module "morphe_fast_by_name"
+  (ir_version 5)
+
+  (import "morphe_hash" (as "h"))
+  (import "morphe_btree_fast" (as "bf"))
+
+  ; Single-call fused hash + fast Int64 insert/in-place update (LTO inlines both with zero PLT).
+  (fn "fn:morphe_set_i64_fast_by_name"
+    (name "morphe_set_i64_fast_by_name")
+    (export_c true)
+    (vis public)
+    (params
+      (buf (mut_slice u8))
+      (used_size i64)
+      (root_ofs i64)
+      (key (slice u8))
+      (val i64))
+    (ret i64)
+    (effects read_mem write_mem)
+    (body
+      (let kh u32 (call "h::fn:morphe_djb2_hash" (var key)))
+      (ret (call "bf::fn:morphe_set_i64_fast"
+                 (var buf) (var used_size) (var root_ofs) (var key) (var kh) (var val)))))
+
+  ; Single-call fused hash + fast String insert (LTO inlines both with zero PLT).
+  (fn "fn:morphe_set_str_fast_by_name"
+    (name "morphe_set_str_fast_by_name")
+    (export_c true)
+    (vis public)
+    (params
+      (buf (mut_slice u8))
+      (used_size i64)
+      (root_ofs i64)
+      (key (slice u8))
+      (val (slice u8)))
+    (ret i64)
+    (effects read_mem write_mem)
+    (body
+      (let kh u32 (call "h::fn:morphe_djb2_hash" (var key)))
+      (ret (call "bf::fn:morphe_set_str_fast"
+                 (var buf) (var used_size) (var root_ofs) (var key) (var kh) (var val)))))
+)

@@ -53,8 +53,28 @@ public:
   void set_null(size_t ofs, const HashedKey& key);
   void set_bool(size_t ofs, const HashedKey& key, bool value);
   void set_i64(size_t ofs, const HashedKey& key, int64_t value);
+  void set_i64_sv(size_t ofs, std::string_view key, int64_t value);
+  template <typename S>
+    requires(!std::is_same_v<std::remove_cvref_t<S>, HashedKey> &&
+             std::is_convertible_v<const S &, std::string_view>)
+  void set_i64(size_t ofs, const S &key, int64_t value) {
+    if constexpr (std::is_pointer_v<std::remove_cvref_t<S>>) {
+      if (key == nullptr) { set_i64_sv(ofs, std::string_view{}, value); return; }
+    }
+    set_i64_sv(ofs, std::string_view(key), value);
+  }
   void set_f64(size_t ofs, const HashedKey& key, double value);
   void set_str(size_t ofs, const HashedKey& key, std::string_view value);
+  void set_str_sv(size_t ofs, std::string_view key, std::string_view value);
+  template <typename S>
+    requires(!std::is_same_v<std::remove_cvref_t<S>, HashedKey> &&
+             std::is_convertible_v<const S &, std::string_view>)
+  void set_str(size_t ofs, const S &key, std::string_view value) {
+    if constexpr (std::is_pointer_v<std::remove_cvref_t<S>>) {
+      if (key == nullptr) { set_str_sv(ofs, std::string_view{}, value); return; }
+    }
+    set_str_sv(ofs, std::string_view(key), value);
+  }
   void set_bytes(size_t ofs, const HashedKey& key,
                  std::span<const std::byte> value);
   std::span<std::byte> set_bytes_uninitialized(size_t ofs, const HashedKey& key,
@@ -89,9 +109,30 @@ public:
 
   std::optional<bool> try_get_bool(size_t ofs, const HashedKey& key) const noexcept;
   std::optional<int64_t> try_get_i64(size_t ofs, const HashedKey& key) const noexcept;
+  std::optional<int64_t> try_get_i64_sv(size_t ofs, std::string_view key) const noexcept;
+  template <typename S>
+    requires(!std::is_same_v<std::remove_cvref_t<S>, HashedKey> &&
+             std::is_convertible_v<const S &, std::string_view>)
+  std::optional<int64_t> try_get_i64(size_t ofs, const S &key) const noexcept {
+    if constexpr (std::is_pointer_v<std::remove_cvref_t<S>>) {
+      if (key == nullptr) return try_get_i64_sv(ofs, std::string_view{});
+    }
+    return try_get_i64_sv(ofs, std::string_view(key));
+  }
   std::optional<double> try_get_f64(size_t ofs, const HashedKey& key) const noexcept;
   std::optional<std::string_view> try_get_str(size_t ofs,
                                               const HashedKey& key) const noexcept;
+  std::optional<std::string_view> try_get_str_sv(size_t ofs,
+                                                 std::string_view key) const noexcept;
+  template <typename S>
+    requires(!std::is_same_v<std::remove_cvref_t<S>, HashedKey> &&
+             std::is_convertible_v<const S &, std::string_view>)
+  std::optional<std::string_view> try_get_str(size_t ofs, const S &key) const noexcept {
+    if constexpr (std::is_pointer_v<std::remove_cvref_t<S>>) {
+      if (key == nullptr) return try_get_str_sv(ofs, std::string_view{});
+    }
+    return try_get_str_sv(ofs, std::string_view(key));
+  }
   std::optional<std::span<const std::byte>>
   try_get_bytes(size_t ofs, const HashedKey& key) const noexcept;
   std::span<std::byte> try_get_bytes_mut(size_t ofs, const HashedKey& key);

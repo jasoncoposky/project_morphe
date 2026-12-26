@@ -20,7 +20,7 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 
 ## Architecture & Telos Verification
 
-`project_morphe` compiles its entire B-tree core from **9 formally verified Telos modules** (`telos/modules/`):
+`project_morphe` compiles its entire B-tree core from **10 formally verified Telos modules** (`telos/modules/`):
 
 | Module | Role |
 | :--- | :--- |
@@ -28,11 +28,12 @@ cmake --preset default && cmake --build --preset default && ctest --preset defau
 | `morphe_hex` | Fast constant-width hex encoding/decoding |
 | `morphe_key_tag` | Compact variable-length key tag encoding/decoding |
 | `morphe_node_layout` | Packed 96-byte B-tree node headers, slot offsets, and alignment math |
-| `morphe_btree_read` | Zero-copy B-tree lookup & value extraction |
+| `morphe_btree_read` | Zero-copy B-tree lookup, fused `get_i64`/`get_str` & `*_by_name` decoders |
 | `morphe_node_write` | In-place node slot insertion, overwrite, and split primitives |
 | `morphe_btree_write` | Mutable B-tree insert, update, split, tombstone erase, and compaction |
-| `morphe_btree_fast` | Branch-minimized fast-path B-tree read/write kernels |
-| `morphe_iter` | Zero-allocation `ViewIterator` traversal over objects and arrays |
+| `morphe_btree_fast` | Branch-minimized fast-path B-tree insert, split, and in-place `i64` overwrite kernels |
+| `morphe_fast_by_name` | LTO-inlined single-call hash + fast insert/update entry points for runtime keys |
+| `morphe_iter` | Zero-allocation `Iterator` / `ViewIterator` traversal & batched `morphe_iter_next_batch` |
 
 Verify the Telos workspace standalone at any time:
 

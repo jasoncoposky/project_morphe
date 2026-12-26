@@ -4,6 +4,97 @@
   (import "morphe_node_layout" (as "nl"))
   (import "morphe_node_write" (as "nw"))
 
+  ; Loop-free O(1) word-level key equality for 4..16B keys (matches morphe_btree_read::fast_eq_buf_key).
+  (fn "fn:eq_buf_key_fast"
+    (name "eq_buf_key_fast")
+    (export_c false)
+    (vis private)
+    (params (buf (mut_slice u8)) (key_ofs i64) (key (slice u8)))
+    (ret bool)
+    (effects read_mem)
+    (requires (and (gte (var key_ofs) (i64 0))
+                   (and (lte (var key_ofs) (slice_len (var buf)))
+                        (lte (slice_len (var key)) (sub (slice_len (var buf)) (var key_ofs))))))
+    (body
+      (let key_len i64 (slice_len (var key)))
+      (if (and (gte (var key_len) (i64 4)) (lte (var key_len) (i64 8)))
+        (then
+          (let tail4 i64 (sub (var key_len) (i64 4)))
+          (ret (and (eq (slice_load_u32_le (var buf) (var key_ofs))
+                        (slice_load_u32_le (var key) (i64 0)))
+                    (eq (slice_load_u32_le (var buf) (add (var key_ofs) (var tail4)))
+                        (slice_load_u32_le (var key) (var tail4)))))))
+      (if (and (gt (var key_len) (i64 8)) (lte (var key_len) (i64 16)))
+        (then
+          (let tail8 i64 (sub (var key_len) (i64 8)))
+          (ret (and (eq (slice_load_u64_le (var buf) (var key_ofs))
+                        (slice_load_u64_le (var key) (i64 0)))
+                    (eq (slice_load_u64_le (var buf) (add (var key_ofs) (var tail8)))
+                        (slice_load_u64_le (var key) (var tail8)))))))
+      (ret (bool false))))
+
+  ; Fast in-place Int64 overwrite when existing key matches at slot_i (single tree walk!).
+  ; Returns used_size (> 0) on success, or 0 (zero mutations) to fall back to set_impl.
+  (fn "fn:update_i64_in_place_fast"
+    (name "update_i64_in_place_fast")
+    (export_c false)
+    (vis private)
+    (params
+      (buf (mut_slice u8))
+      (used_size i64)
+      (root_ofs i64)
+      (node_ofs i64)
+      (slot_i i64)
+      (r0_gt u32)
+      (rt_gt u32)
+      (key (slice u8))
+      (val i64))
+    (ret i64)
+    (effects read_mem write_mem)
+    (requires
+      (and (gte (var used_size) (i64 96))
+      (and (lte (var used_size) (slice_len (var buf)))
+      (and (gte (var root_ofs) (i64 0))
+      (and (lte (var root_ofs) (sub (var used_size) (i64 96)))
+      (and (gte (var node_ofs) (i64 0))
+      (and (lte (var node_ofs) (sub (var used_size) (i64 96)))
+      (and (gte (var slot_i) (i64 0))
+      (and (lt (var slot_i) (i64 7))
+           (lte (slice_len (var key)) (i64 32)))))))))))
+    (body
+      (let key_len i64 (slice_len (var key)))
+      (let vo i64 (cast i64 (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 36)) (mul (var slot_i) (i64 4))))))
+      (if (or (lt (var vo) (i64 0)) (gte (var vo) (var used_size)))
+        (then (ret (i64 0))))
+      (let b0 u32 (cast u32 (slice_index (var buf) (var vo))))
+      (if (neq (& (var b0) (u32 3)) (u32 0))
+        (then (ret (i64 0))))
+      (let klen_with_nul i64 (cast i64 (>> (var b0) (u32 2))))
+      (if (neq (var klen_with_nul) (add (var key_len) (i64 1)))
+        (then (ret (i64 0))))
+      (let key_ofs i64 (add (var vo) (i64 1)))
+      (if (gt (add (var klen_with_nul) (i64 9)) (sub (var used_size) (var key_ofs)))
+        (then (ret (i64 0))))
+      (if (not (call "fn:eq_buf_key_fast" (var buf) (var key_ofs) (var key)))
+        (then (ret (i64 0))))
+      (let val_ofs i64 (add (var key_ofs) (var klen_with_nul)))
+      (let vtype u32 (cast u32 (slice_index (var buf) (var val_ofs))))
+      (if (neq (var vtype) (u32 2))
+        (then (ret (i64 0))))
+      ; Exact match on existing Int64 slot: overwrite payload in-place and bump root gen(s)!
+      (slice_store_u64_le buf (add (var val_ofs) (i64 1)) (cast u64 (var val)))
+      (let r0_next u32 (call "nw::fn:pack_gen_type"
+                             (add (call "nl::fn:unpack_node_gen" (var r0_gt)) (u32 1))
+                             (call "nl::fn:unpack_node_type" (var r0_gt))))
+      (slice_store_u32_le buf (i64 0) (var r0_next))
+      (if (neq (var root_ofs) (i64 0))
+        (then
+          (let rt_next u32 (call "nw::fn:pack_gen_type"
+                                 (add (call "nl::fn:unpack_node_gen" (var rt_gt)) (u32 1))
+                                 (call "nl::fn:unpack_node_type" (var rt_gt))))
+          (slice_store_u32_le buf (var root_ofs) (var rt_next))))
+      (ret (var used_size))))
+
   ; Loop-free private leaf-commit helper for Int64 (LTO AlwaysInlined!).
   (fn "fn:commit_i64_leaf_fast"
     (name "commit_i64_leaf_fast")
@@ -826,7 +917,10 @@
             (then
               (if (eq (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 4)) (mul (var i) (i64 4))))
                       (var key_hash))
-                (then (ret (i64 0))))))
+                (then
+                  (ret (call "fn:update_i64_in_place_fast"
+                             (var buf) (var used_size) (var root_ofs) (var node_ofs) (var i)
+                             (var r0_gt) (var rt_gt) (var key) (var val)))))))
 
           (let c0 u32 (slice_load_u32_le (var buf) (add (var node_ofs) (i64 64))))
           (let descended i64 (i64 0))

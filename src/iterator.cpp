@@ -37,9 +37,9 @@ Iterator::Iterator(const Buffer *buffer, size_t /*ofs*/, size_t node_offset,
     m_buffer = nullptr;
     return;
   }
-  uint8_t stack_buf[telos_shim::kIterStackBytes]{};
+  uint8_t *stack_ptr = reinterpret_cast<uint8_t *>(m_stack);
   const auto step = telos_shim::iter_init(m_initial_data, m_initial_bound_size,
-                                          node_offset, stack_buf);
+                                          node_offset, stack_ptr);
   if (!step.ok) [[unlikely]] {
     m_buffer = nullptr;
     return;
@@ -54,10 +54,9 @@ Iterator::Iterator(const Buffer *buffer, size_t /*ofs*/, size_t node_offset,
   m_initial_node_generation = step.node_gen;
   m_is_array = step.is_array;
   m_depth = step.new_depth;
-  for (int d = 0; d <= m_depth && d <= static_cast<int>(config::tree_height_max); ++d) {
-    telos_shim::iter_unpack_frame(stack_buf, d, m_stack[d].offset,
-                                  m_stack[d].key_index);
-  }
+  m_batch_pos = 0;
+  m_batch_len = 0;
+  m_batch_status = (m_depth >= 0) ? 1 : 0;
   m_current_value.key =
       m_is_array ? std::string_view{}
                  : std::string_view(reinterpret_cast<const char *>(
@@ -104,14 +103,7 @@ bool Iterator::equals_non_end(const Iterator &other) const {
   if (is_modified() || other.is_modified()) {
     return false;
   }
-  if (m_depth != other.m_depth) {
-    return false;
-  }
-  if (m_depth < 0) {
-    return m_current_value.value_offset == other.m_current_value.value_offset;
-  }
-  return m_stack[m_depth].offset == other.m_stack[other.m_depth].offset &&
-         m_stack[m_depth].key_index == other.m_stack[other.m_depth].key_index;
+  return m_current_value.value_offset == other.m_current_value.value_offset;
 }
 
 void Iterator::find_first() {
@@ -154,42 +146,50 @@ void Iterator::find_next() {
                            std::chrono::microseconds(0), 0);
 
 #ifdef LITE3CPP_USE_TELOS
-  if (m_depth < 0 || m_initial_data == nullptr) {
-    m_buffer = nullptr;
+  if (m_batch_pos < m_batch_len) [[likely]] {
+    const auto &e = m_batch[m_batch_pos++];
+    m_current_value.key =
+        m_is_array ? std::string_view{}
+                   : std::string_view(reinterpret_cast<const char *>(
+                                          m_initial_data + e.key_ofs),
+                                      static_cast<size_t>(e.key_len));
+    m_current_value.value_offset =
+        static_cast<size_t>(e.packed_val & 0x00FFFFFFFFFFFFFFULL);
+    m_current_value.value_type = static_cast<Type>(e.packed_val >> 56);
     return;
   }
-  uint8_t stack_buf[telos_shim::kIterStackBytes]{};
-  for (int d = 0; d <= m_depth && d <= static_cast<int>(config::tree_height_max); ++d) {
-    telos_shim::iter_pack_frame(stack_buf, d, m_stack[d].offset,
-                                m_stack[d].key_index);
-  }
-  const auto step = telos_shim::iter_next(
-      m_initial_data, m_initial_bound_size, m_is_array, m_depth, stack_buf);
-  if (!step.ok) [[unlikely]] {
+  if (m_batch_status == -4) [[unlikely]] {
     m_buffer = nullptr;
-    return;
-  }
-  if (step.status == -4) [[unlikely]] {
     throw_iter_error("Corrupt B-tree: max height exceeded");
   }
-  if (step.status != 1) {
+  if (m_batch_status != 1 || m_depth < 0 || m_initial_data == nullptr) {
     m_buffer = nullptr;
     return;
   }
-  m_depth = step.new_depth;
-  if (m_depth >= 0) {
-    for (int d = 0; d <= m_depth && d <= static_cast<int>(config::tree_height_max); ++d) {
-      telos_shim::iter_unpack_frame(stack_buf, d, m_stack[d].offset,
-                                    m_stack[d].key_index);
-    }
+  const auto res = telos_shim::iter_next_batch(
+      m_initial_data, m_initial_bound_size, m_is_array, m_depth,
+      reinterpret_cast<uint8_t *>(m_stack),
+      reinterpret_cast<telos_shim::IterBatchEntry *>(m_batch), kBatchCap);
+  m_depth = res.new_depth;
+  m_batch_pos = 0;
+  m_batch_len = res.count;
+  m_batch_status = res.status;
+  if (m_batch_len > 0) [[likely]] {
+    const auto &e = m_batch[m_batch_pos++];
+    m_current_value.key =
+        m_is_array ? std::string_view{}
+                   : std::string_view(reinterpret_cast<const char *>(
+                                          m_initial_data + e.key_ofs),
+                                      static_cast<size_t>(e.key_len));
+    m_current_value.value_offset =
+        static_cast<size_t>(e.packed_val & 0x00FFFFFFFFFFFFFFULL);
+    m_current_value.value_type = static_cast<Type>(e.packed_val >> 56);
+    return;
   }
-  m_current_value.key =
-      m_is_array ? std::string_view{}
-                 : std::string_view(reinterpret_cast<const char *>(
-                                        m_initial_data + step.key_ofs),
-                                    step.key_len);
-  m_current_value.value_offset = step.val_ofs;
-  m_current_value.value_type = static_cast<Type>(step.val_type);
+  m_buffer = nullptr;
+  if (res.status == -4) [[unlikely]] {
+    throw_iter_error("Corrupt B-tree: max height exceeded");
+  }
 #else
   const uint8_t *const base = m_initial_data;
   const size_t bound = m_initial_bound_size;
@@ -282,19 +282,17 @@ ViewIterator::ViewIterator(const uint8_t *base, size_t bound,
     m_base = nullptr;
     return;
   }
-  uint8_t stack_buf[telos_shim::kIterStackBytes]{};
-  const auto step =
-      telos_shim::iter_init(m_base, m_bound, node_offset, stack_buf);
+  const auto step = telos_shim::iter_init(
+      m_base, m_bound, node_offset, reinterpret_cast<uint8_t *>(m_stack));
   if (!step.ok || step.status != 1) {
     m_base = nullptr;
     return;
   }
   m_is_array = step.is_array;
   m_depth = step.new_depth;
-  for (int d = 0; d <= m_depth && d <= static_cast<int>(config::tree_height_max); ++d) {
-    telos_shim::iter_unpack_frame(stack_buf, d, m_stack[d].offset,
-                                  m_stack[d].key_index);
-  }
+  m_batch_pos = 0;
+  m_batch_len = 0;
+  m_batch_status = (m_depth >= 0) ? 1 : 0;
   m_current_value.key =
       m_is_array ? std::string_view{}
                  : std::string_view(
@@ -367,35 +365,43 @@ void ViewIterator::find_first() noexcept {
 
 void ViewIterator::find_next() noexcept {
 #ifdef LITE3CPP_USE_TELOS
-  if (m_depth < 0 || m_base == nullptr) {
+  if (m_batch_pos < m_batch_len) [[likely]] {
+    const auto &e = m_batch[m_batch_pos++];
+    m_current_value.key =
+        m_is_array ? std::string_view{}
+                   : std::string_view(
+                         reinterpret_cast<const char *>(m_base + e.key_ofs),
+                         static_cast<size_t>(e.key_len));
+    m_current_value.value_offset =
+        static_cast<size_t>(e.packed_val & 0x00FFFFFFFFFFFFFFULL);
+    m_current_value.value_type = static_cast<Type>(e.packed_val >> 56);
+    return;
+  }
+  if (m_batch_status != 1 || m_depth < 0 || m_base == nullptr) {
     m_base = nullptr;
     return;
   }
-  uint8_t stack_buf[telos_shim::kIterStackBytes]{};
-  for (int d = 0; d <= m_depth && d <= static_cast<int>(config::tree_height_max); ++d) {
-    telos_shim::iter_pack_frame(stack_buf, d, m_stack[d].offset,
-                                m_stack[d].key_index);
-  }
-  const auto step = telos_shim::iter_next(m_base, m_bound, m_is_array, m_depth,
-                                          stack_buf);
-  if (!step.ok || step.status != 1) {
-    m_base = nullptr;
+  const auto res = telos_shim::iter_next_batch(
+      m_base, m_bound, m_is_array, m_depth,
+      reinterpret_cast<uint8_t *>(m_stack),
+      reinterpret_cast<telos_shim::IterBatchEntry *>(m_batch), kBatchCap);
+  m_depth = res.new_depth;
+  m_batch_pos = 0;
+  m_batch_len = res.count;
+  m_batch_status = res.status;
+  if (m_batch_len > 0) [[likely]] {
+    const auto &e = m_batch[m_batch_pos++];
+    m_current_value.key =
+        m_is_array ? std::string_view{}
+                   : std::string_view(
+                         reinterpret_cast<const char *>(m_base + e.key_ofs),
+                         static_cast<size_t>(e.key_len));
+    m_current_value.value_offset =
+        static_cast<size_t>(e.packed_val & 0x00FFFFFFFFFFFFFFULL);
+    m_current_value.value_type = static_cast<Type>(e.packed_val >> 56);
     return;
   }
-  m_depth = step.new_depth;
-  if (m_depth >= 0) {
-    for (int d = 0; d <= m_depth && d <= static_cast<int>(config::tree_height_max); ++d) {
-      telos_shim::iter_unpack_frame(stack_buf, d, m_stack[d].offset,
-                                    m_stack[d].key_index);
-    }
-  }
-  m_current_value.key =
-      m_is_array ? std::string_view{}
-                 : std::string_view(
-                       reinterpret_cast<const char *>(m_base + step.key_ofs),
-                       step.key_len);
-  m_current_value.value_offset = step.val_ofs;
-  m_current_value.value_type = static_cast<Type>(step.val_type);
+  m_base = nullptr;
 #else
   const uint8_t *const base = m_base;
   const size_t bound = m_bound;

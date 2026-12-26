@@ -113,39 +113,57 @@ static void walk_btree_node(const uint8_t *base, size_t bound, size_t node_ofs,
       node_ofs > bound - sizeof(PackedNodeLayout)) {
     throw lite3cpp::exception("Corrupt B-tree node offset");
   }
-  uint8_t stack_buf[telos_shim::kIterStackBytes]{};
+  alignas(8) uint8_t stack_buf[telos_shim::kIterStackBytes];
   auto step = telos_shim::iter_init(base, bound, node_ofs, stack_buf);
-  while (true) {
-    if (!step.ok) {
-      throw lite3cpp::exception("Corrupt B-tree node offset");
-    }
-    if (step.status == 0) {
-      break;
-    }
-    if (step.status == -4) {
+  auto check_status = [](int32_t st) {
+    if (st == -4) {
       throw lite3cpp::exception("Corrupt B-tree: max height exceeded");
     }
-    if (step.status == -3) {
+    if (st == -3) {
       throw lite3cpp::exception("Corrupted key tag in buffer");
     }
-    if (step.status == -5) {
+    if (st == -5) {
       throw lite3cpp::exception("Corrupt value offset");
     }
-    if (step.status != 1) {
+    if (st != 0 && st != 1) {
       throw lite3cpp::exception("Corrupt B-tree node offset");
     }
-    if constexpr (IsArray) {
-      fn(std::string_view{}, step.val_ofs);
-    } else {
-      std::string_view key_sv(
-          reinterpret_cast<const char *>(base + step.key_ofs), step.key_len);
-      fn(key_sv, step.val_ofs);
+  };
+  if (!step.ok) {
+    throw lite3cpp::exception("Corrupt B-tree node offset");
+  }
+  if (step.status == 0) {
+    return;
+  }
+  check_status(step.status);
+  if constexpr (IsArray) {
+    fn(std::string_view{}, step.val_ofs);
+  } else {
+    std::string_view key_sv(
+        reinterpret_cast<const char *>(base + step.key_ofs), step.key_len);
+    fn(key_sv, step.val_ofs);
+  }
+  int32_t depth = step.new_depth;
+  telos_shim::IterBatchEntry batch[32];
+  while (depth >= 0) {
+    const auto bres = telos_shim::iter_next_batch(
+        base, bound, IsArray, depth, stack_buf, batch, 32);
+    for (int32_t i = 0; i < bres.count; ++i) {
+      const size_t vo = batch[i].val_ofs();
+      if constexpr (IsArray) {
+        fn(std::string_view{}, vo);
+      } else {
+        std::string_view key_sv(
+            reinterpret_cast<const char *>(base + batch[i].key_ofs),
+            static_cast<size_t>(batch[i].key_len));
+        fn(key_sv, vo);
+      }
     }
-    if (step.new_depth < 0) {
+    depth = bres.new_depth;
+    if (bres.status != 1) {
+      check_status(bres.status);
       break;
     }
-    step =
-        telos_shim::iter_next(base, bound, IsArray, step.new_depth, stack_buf);
   }
 #else
   walk_btree_node_legacy<IsArray>(base, bound, node_ofs, std::forward<Fn>(fn),

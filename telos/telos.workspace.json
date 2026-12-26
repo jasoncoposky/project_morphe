@@ -40,6 +40,10 @@
       "path": "modules/morphe_btree_fast.telos"
     },
     {
+      "name": "morphe_fast_by_name",
+      "path": "modules/morphe_fast_by_name.telos"
+    },
+    {
       "name": "morphe_iter",
       "path": "modules/morphe_iter.telos"
     }

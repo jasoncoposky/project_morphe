@@ -346,6 +346,30 @@
         (arm "Err" e
           (ret (err i64 i32 (var e)))))))
 
+  ; Single-call fused hash + lookup + Int64 decode for runtime unhashed keys (zero cross-TU hash call).
+  (fn "fn:morphe_get_i64_by_name"
+    (name "morphe_get_i64_by_name")
+    (export_c true)
+    (vis public)
+    (params (buf (slice u8)) (root_ofs i64) (key (slice u8)))
+    (ret (result i64 i32))
+    (effects read_mem)
+    (body
+      (let kh u32 (call "h::fn:morphe_djb2_hash" (var key)))
+      (ret (call "fn:morphe_get_i64" (var buf) (var root_ofs) (var key) (var kh)))))
+
+  ; Single-call fused hash + lookup + String span decode for runtime unhashed keys.
+  (fn "fn:morphe_get_str_by_name"
+    (name "morphe_get_str_by_name")
+    (export_c true)
+    (vis public)
+    (params (buf (slice u8)) (root_ofs i64) (key (slice u8)))
+    (ret (result (struct "MorpheByteSpan") i32))
+    (effects read_mem)
+    (body
+      (let kh u32 (call "h::fn:morphe_djb2_hash" (var key)))
+      (ret (call "fn:morphe_get_str" (var buf) (var root_ofs) (var key) (var kh)))))
+
   ; Fused single-call lookup + decode for String span (error: -1 not found/type mismatch, -2 corrupt, -4 max height).
   (fn "fn:morphe_get_str"
     (name "morphe_get_str")

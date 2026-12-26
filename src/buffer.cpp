@@ -1106,6 +1106,28 @@ void Buffer::set_i64(size_t ofs, const HashedKey& key, int64_t value) {
   set_impl(ofs, key, sizeof(value), &value,
            pack_set_flags(Type::Int64, false, 1, skip_bump_gen));
 }
+void Buffer::set_i64_sv(size_t ofs, std::string_view key, int64_t value) {
+  bool skip_bump_gen = false;
+#ifdef LITE3CPP_USE_TELOS
+  if (m_ext_data == nullptr &&
+      (key.empty() || !ptr_in_vector(m_data, key.data(), key.size()))) [[likely]] {
+    ScopedMetric sm("set");
+    const int64_t next_used = telos_shim::set_i64_fast_by_name(
+        m_data.data(), m_data.size(), m_used_size, ofs, key, value);
+    if (next_used > 0) [[likely]] {
+      m_used_size = static_cast<size_t>(next_used);
+      return;
+    }
+    if (next_used < 0) [[unlikely]] {
+      m_used_size = static_cast<size_t>(-next_used);
+      skip_bump_gen = true;
+    }
+  }
+#endif
+  HashedKey hk(key);
+  set_impl(ofs, hk, sizeof(value), &value,
+           pack_set_flags(Type::Int64, false, 1, skip_bump_gen));
+}
 void Buffer::set_f64(size_t ofs, const HashedKey& key, double value) {
   set_impl(ofs, key, sizeof(value), &value, pack_set_flags(Type::Float64));
 }
@@ -1129,6 +1151,29 @@ void Buffer::set_str(size_t ofs, const HashedKey& key, std::string_view value) {
   }
 #endif
   set_impl(ofs, key, value.size(), value.data(),
+           pack_set_flags(Type::String, false, 1, skip_bump_gen));
+}
+void Buffer::set_str_sv(size_t ofs, std::string_view key, std::string_view value) {
+  bool skip_bump_gen = false;
+#ifdef LITE3CPP_USE_TELOS
+  if (m_ext_data == nullptr &&
+      (key.empty() || !ptr_in_vector(m_data, key.data(), key.size())) &&
+      (value.empty() || !ptr_in_vector(m_data, value.data(), value.size()))) [[likely]] {
+    ScopedMetric sm("set");
+    const int64_t next_used = telos_shim::set_str_fast_by_name(
+        m_data.data(), m_data.size(), m_used_size, ofs, key, value);
+    if (next_used > 0) [[likely]] {
+      m_used_size = static_cast<size_t>(next_used);
+      return;
+    }
+    if (next_used < 0) [[unlikely]] {
+      m_used_size = static_cast<size_t>(-next_used);
+      skip_bump_gen = true;
+    }
+  }
+#endif
+  HashedKey hk(key);
+  set_impl(ofs, hk, value.size(), value.data(),
            pack_set_flags(Type::String, false, 1, skip_bump_gen));
 }
 void Buffer::set_bool(size_t ofs, const HashedKey& key, bool value) {
@@ -2291,10 +2336,29 @@ std::optional<bool> Buffer::try_get_bool(size_t ofs,
 }
 std::optional<int64_t> Buffer::try_get_i64(size_t ofs,
                                            const HashedKey& key) const noexcept {
+#ifdef LITE3CPP_USE_TELOS
+  ScopedMetric sm("get");
+  const auto r = telos_shim::get_i64_fused(data(), bound_size(), ofs, key.key, key.hash);
+  if (r.err != 0) return std::nullopt;
+  return r.value;
+#else
   const uint8_t *base = data();
   const size_t bound = bound_size();
   const LookupResult r = lookup_noexcept_t<false>(base, bound, ofs, key.key, key.hash);
   return decode_i64_noexcept(base, bound, r.ptr, r.type);
+#endif
+}
+std::optional<int64_t> Buffer::try_get_i64_sv(size_t ofs,
+                                              std::string_view key) const noexcept {
+#ifdef LITE3CPP_USE_TELOS
+  ScopedMetric sm("get");
+  const auto r = telos_shim::get_i64_by_name(data(), bound_size(), ofs, key);
+  if (r.err != 0) return std::nullopt;
+  return r.value;
+#else
+  HashedKey hk(key);
+  return try_get_i64(ofs, hk);
+#endif
 }
 std::optional<double> Buffer::try_get_f64(size_t ofs,
                                           const HashedKey& key) const noexcept {
@@ -2305,10 +2369,29 @@ std::optional<double> Buffer::try_get_f64(size_t ofs,
 }
 std::optional<std::string_view>
 Buffer::try_get_str(size_t ofs, const HashedKey& key) const noexcept {
+#ifdef LITE3CPP_USE_TELOS
+  ScopedMetric sm("get");
+  const auto r = telos_shim::get_str_fused(data(), bound_size(), ofs, key.key, key.hash);
+  if (r.err != 0) return std::nullopt;
+  return r.value;
+#else
   const uint8_t *base = data();
   const size_t bound = bound_size();
   const LookupResult r = lookup_noexcept_t<false>(base, bound, ofs, key.key, key.hash);
   return decode_str_noexcept(base, bound, r.ptr, r.type);
+#endif
+}
+std::optional<std::string_view>
+Buffer::try_get_str_sv(size_t ofs, std::string_view key) const noexcept {
+#ifdef LITE3CPP_USE_TELOS
+  ScopedMetric sm("get");
+  const auto r = telos_shim::get_str_by_name(data(), bound_size(), ofs, key);
+  if (r.err != 0) return std::nullopt;
+  return r.value;
+#else
+  HashedKey hk(key);
+  return try_get_str(ofs, hk);
+#endif
 }
 std::optional<std::span<const std::byte>>
 Buffer::try_get_bytes(size_t ofs, const HashedKey& key) const noexcept {
@@ -2853,10 +2936,18 @@ BufferView::try_get_bool(size_t ofs, const HashedKey &key) const noexcept {
 
 std::optional<int64_t>
 BufferView::try_get_i64(size_t ofs, const HashedKey &key) const noexcept {
-  const auto hit = view_find_key_telos(m_data, m_size, ofs, key);
-  if (!hit.ok || static_cast<Type>(hit.val_type) != Type::Int64)
+  const auto r = telos_shim::get_i64_fused(m_data, m_size, ofs, key.key, key.hash);
+  if (r.err != 0)
     return std::nullopt;
-  return telos_shim::read_i64(m_data, m_size, hit.val_ofs);
+  return r.value;
+}
+
+std::optional<int64_t>
+BufferView::try_get_i64_sv(size_t ofs, std::string_view key) const noexcept {
+  const auto r = telos_shim::get_i64_by_name(m_data, m_size, ofs, key);
+  if (r.err != 0)
+    return std::nullopt;
+  return r.value;
 }
 
 std::optional<double>
@@ -2869,10 +2960,18 @@ BufferView::try_get_f64(size_t ofs, const HashedKey &key) const noexcept {
 
 std::optional<std::string_view>
 BufferView::try_get_str(size_t ofs, const HashedKey &key) const noexcept {
-  const auto hit = view_find_key_telos(m_data, m_size, ofs, key);
-  if (!hit.ok || static_cast<Type>(hit.val_type) != Type::String)
+  const auto r = telos_shim::get_str_fused(m_data, m_size, ofs, key.key, key.hash);
+  if (r.err != 0)
     return std::nullopt;
-  return telos_shim::read_str(m_data, m_size, hit.val_ofs);
+  return r.value;
+}
+
+std::optional<std::string_view>
+BufferView::try_get_str_sv(size_t ofs, std::string_view key) const noexcept {
+  const auto r = telos_shim::get_str_by_name(m_data, m_size, ofs, key);
+  if (r.err != 0)
+    return std::nullopt;
+  return r.value;
 }
 
 std::optional<std::span<const std::byte>>
@@ -3180,6 +3279,10 @@ std::optional<int64_t>
 BufferView::try_get_i64(size_t ofs, const HashedKey &key) const noexcept {
   return legacy::BufferViewLegacy(m_data, m_size).try_get_i64(ofs, key);
 }
+std::optional<int64_t>
+BufferView::try_get_i64_sv(size_t ofs, std::string_view key) const noexcept {
+  return legacy::BufferViewLegacy(m_data, m_size).try_get_i64(ofs, HashedKey(key));
+}
 std::optional<double>
 BufferView::try_get_f64(size_t ofs, const HashedKey &key) const noexcept {
   return legacy::BufferViewLegacy(m_data, m_size).try_get_f64(ofs, key);
@@ -3187,6 +3290,10 @@ BufferView::try_get_f64(size_t ofs, const HashedKey &key) const noexcept {
 std::optional<std::string_view>
 BufferView::try_get_str(size_t ofs, const HashedKey &key) const noexcept {
   return legacy::BufferViewLegacy(m_data, m_size).try_get_str(ofs, key);
+}
+std::optional<std::string_view>
+BufferView::try_get_str_sv(size_t ofs, std::string_view key) const noexcept {
+  return legacy::BufferViewLegacy(m_data, m_size).try_get_str(ofs, HashedKey(key));
 }
 std::optional<std::span<const std::byte>>
 BufferView::try_get_bytes(size_t ofs, const HashedKey &key) const noexcept {

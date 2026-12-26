@@ -267,6 +267,25 @@ inline FusedI64Get get_i64_fused(const uint8_t* base,
     return FusedI64Get{res.payload.ok, 0};
 }
 
+inline FusedI64Get get_i64_by_name(const uint8_t* base,
+                                   size_t bound,
+                                   size_t root_ofs,
+                                   std::string_view key) noexcept {
+    if ((base == nullptr && bound > 0) || bound > kMaxSliceLen ||
+        root_ofs > kMaxSliceLen || key.size() > kMaxSliceLen ||
+        (key.data() == nullptr && !key.empty())) [[unlikely]] {
+        return FusedI64Get{0, -1};
+    }
+    const auto res = ::morphe_get_i64_by_name(
+        make_slice(base, bound),
+        static_cast<int64_t>(root_ofs),
+        make_slice(key));
+    if (res.tag != 0) {
+        return FusedI64Get{0, res.payload.err};
+    }
+    return FusedI64Get{res.payload.ok, 0};
+}
+
 struct FusedStrGet {
     std::string_view value{};
     int32_t err = 0; // 0 = ok, -1 = not found / type mismatch, -2 = corrupt, -4 = max height
@@ -286,6 +305,29 @@ inline FusedStrGet get_str_fused(const uint8_t* base,
         static_cast<int64_t>(root_ofs),
         make_slice(key),
         key_hash);
+    if (res.tag != 0) {
+        return FusedStrGet{{}, res.payload.err};
+    }
+    return FusedStrGet{
+        std::string_view(
+            reinterpret_cast<const char*>(base + static_cast<size_t>(res.payload.ok.ofs)),
+            static_cast<size_t>(res.payload.ok.len)),
+        0,
+    };
+}
+
+inline FusedStrGet get_str_by_name(const uint8_t* base,
+                                   size_t bound,
+                                   size_t root_ofs,
+                                   std::string_view key) noexcept {
+    if (base == nullptr || bound > kMaxSliceLen || root_ofs > kMaxSliceLen ||
+        key.size() > kMaxSliceLen || (key.data() == nullptr && !key.empty())) [[unlikely]] {
+        return FusedStrGet{{}, -1};
+    }
+    const auto res = ::morphe_get_str_by_name(
+        make_slice(base, bound),
+        static_cast<int64_t>(root_ofs),
+        make_slice(key));
     if (res.tag != 0) {
         return FusedStrGet{{}, res.payload.err};
     }
@@ -318,6 +360,25 @@ inline int64_t set_i64_fast(uint8_t* base,
         value);
 }
 
+inline int64_t set_i64_fast_by_name(uint8_t* base,
+                                    size_t cap,
+                                    size_t used_size,
+                                    size_t root_ofs,
+                                    std::string_view key,
+                                    int64_t value) noexcept {
+    if (base == nullptr || cap > kMaxSliceLen || used_size > kMaxSliceLen ||
+        root_ofs > kMaxSliceLen || key.size() > 32u ||
+        (key.data() == nullptr && !key.empty())) [[unlikely]] {
+        return 0;
+    }
+    return ::morphe_set_i64_fast_by_name(
+        make_mut_slice(base, cap),
+        static_cast<int64_t>(used_size),
+        static_cast<int64_t>(root_ofs),
+        make_slice(key),
+        value);
+}
+
 inline int64_t set_str_fast(uint8_t* base,
                             size_t cap,
                             size_t used_size,
@@ -337,6 +398,26 @@ inline int64_t set_str_fast(uint8_t* base,
         static_cast<int64_t>(root_ofs),
         make_slice(key),
         key_hash,
+        make_slice(val));
+}
+
+inline int64_t set_str_fast_by_name(uint8_t* base,
+                                    size_t cap,
+                                    size_t used_size,
+                                    size_t root_ofs,
+                                    std::string_view key,
+                                    std::string_view val) noexcept {
+    if (base == nullptr || cap > kMaxSliceLen || used_size > kMaxSliceLen ||
+        root_ofs > kMaxSliceLen || key.size() > 32u || val.size() > kMaxSliceLen ||
+        (key.data() == nullptr && !key.empty()) ||
+        (val.data() == nullptr && !val.empty())) [[unlikely]] {
+        return 0;
+    }
+    return ::morphe_set_str_fast_by_name(
+        make_mut_slice(base, cap),
+        static_cast<int64_t>(used_size),
+        static_cast<int64_t>(root_ofs),
+        make_slice(key),
         make_slice(val));
 }
 
@@ -702,6 +783,42 @@ inline IterStep iter_next(const uint8_t* base,
         0,
         true,
     };
+}
+
+struct IterBatchEntry {
+    uint64_t key_ofs = 0;
+    uint64_t key_len = 0;
+    uint64_t packed_val = 0; // low 56 bits = val_ofs, top 8 bits = val_type
+    size_t val_ofs() const noexcept { return static_cast<size_t>(packed_val & 0x00FFFFFFFFFFFFFFULL); }
+    uint8_t val_type() const noexcept { return static_cast<uint8_t>(packed_val >> 56); }
+};
+static_assert(sizeof(IterBatchEntry) == 24, "IterBatchEntry must match Telos 24-byte layout");
+
+struct IterBatchResult {
+    int32_t status = 0;
+    int32_t new_depth = -1;
+    int32_t count = 0;
+};
+
+inline IterBatchResult iter_next_batch(const uint8_t* base,
+                                       size_t bound,
+                                       bool is_array,
+                                       int32_t cur_depth,
+                                       uint8_t* stack_buf,
+                                       IterBatchEntry* out_entries,
+                                       size_t max_entries) noexcept {
+    if ((base == nullptr && bound > 0) || bound > kMaxSliceLen ||
+        stack_buf == nullptr || out_entries == nullptr || max_entries == 0) [[unlikely]] {
+        return IterBatchResult{-2, -1, 0};
+    }
+    const auto r = ::morphe_iter_next_batch(
+        make_slice(base, bound),
+        is_array,
+        cur_depth,
+        make_mut_slice(stack_buf, kIterStackBytes),
+        make_mut_slice(reinterpret_cast<uint8_t*>(out_entries), max_entries * sizeof(IterBatchEntry)),
+        static_cast<int64_t>(max_entries));
+    return IterBatchResult{r.status, r.new_depth, r.count};
 }
 
 } // namespace lite3cpp::telos_shim
