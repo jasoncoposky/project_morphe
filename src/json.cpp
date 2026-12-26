@@ -103,6 +103,120 @@ static void walk_btree_node_legacy(const uint8_t *base, size_t bound,
   }
 }
 
+#ifdef LITE3CPP_USE_TELOS
+static yyjson_mut_val *to_yyjson_val_decoded(const Buffer &buffer,
+                                             size_t val_ofs,
+                                             Type type,
+                                             uint64_t payload,
+                                             yyjson_mut_doc *doc,
+                                             size_t depth) {
+  if (depth > 64) {
+    throw lite3cpp::exception("JSON nesting depth exceeded");
+  }
+  const uint8_t *base = buffer.data();
+  switch (type) {
+  case Type::Null:
+    return yyjson_mut_null(doc);
+  case Type::Bool:
+    return yyjson_mut_bool(doc, payload != 0);
+  case Type::Int64:
+    return yyjson_mut_int(doc, static_cast<int64_t>(payload));
+  case Type::Float64: {
+    double val = 0.0;
+    std::memcpy(&val, &payload, sizeof(val));
+    return yyjson_mut_real(doc, val);
+  }
+  case Type::String:
+    return yyjson_mut_strn(
+        doc, reinterpret_cast<const char *>(base + val_ofs + 5),
+        static_cast<size_t>(payload));
+  case Type::Bytes: {
+    const auto *bytes =
+        reinterpret_cast<const std::byte *>(base + val_ofs + 5);
+    std::string hex_str =
+        utils::hex_encode({bytes, static_cast<size_t>(payload)});
+    return yyjson_mut_strncpy(doc, hex_str.data(), hex_str.size());
+  }
+  case Type::Object:
+  case Type::Array:
+    return to_yyjson_val(buffer, val_ofs, doc, depth);
+  default:
+    return yyjson_mut_null(doc);
+  }
+}
+
+template <bool IsArray, typename Fn>
+static void walk_btree_node_typed(const uint8_t *base, size_t bound,
+                                  size_t node_ofs, Fn &&fn) {
+  if (bound < sizeof(PackedNodeLayout) ||
+      node_ofs > bound - sizeof(PackedNodeLayout)) {
+    throw lite3cpp::exception("Corrupt B-tree node offset");
+  }
+  alignas(8) uint8_t stack_buf[telos_shim::kIterStackBytes];
+  auto step = telos_shim::iter_init(base, bound, node_ofs, stack_buf);
+  auto check_status = [](int32_t st) {
+    if (st == -4) {
+      throw lite3cpp::exception("Corrupt B-tree: max height exceeded");
+    }
+    if (st == -3) {
+      throw lite3cpp::exception("Corrupted key tag in buffer");
+    }
+    if (st == -5) {
+      throw lite3cpp::exception("Corrupt value offset");
+    }
+    if (st == -8) {
+      throw lite3cpp::exception("Corrupt value");
+    }
+    if (st == -6) {
+      throw lite3cpp::exception("Corrupt string length");
+    }
+    if (st == -7) {
+      throw lite3cpp::exception("Corrupt bytes length");
+    }
+    if (st != 0 && st != 1) {
+      throw lite3cpp::exception("Corrupt B-tree node offset");
+    }
+  };
+  if (!step.ok) {
+    throw lite3cpp::exception("Corrupt B-tree node offset");
+  }
+  if (step.status == 0) {
+    return;
+  }
+  check_status(step.status);
+  if constexpr (IsArray) {
+    fn(std::string_view{}, step.val_ofs, Type::Invalid, 0ULL, false);
+  } else {
+    std::string_view key_sv(
+        reinterpret_cast<const char *>(base + step.key_ofs), step.key_len);
+    fn(key_sv, step.val_ofs, Type::Invalid, 0ULL, false);
+  }
+  int32_t depth = step.new_depth;
+  telos_shim::IterTypedBatchEntry batch[32];
+  while (depth >= 0) {
+    const auto bres = telos_shim::iter_next_typed_batch(
+        base, bound, IsArray, depth, stack_buf, batch, 32);
+    for (int32_t i = 0; i < bres.count; ++i) {
+      const size_t vo = batch[i].val_ofs();
+      const Type vt = static_cast<Type>(batch[i].val_type());
+      if constexpr (IsArray) {
+        fn(std::string_view{}, vo, vt, batch[i].payload, true);
+      } else {
+        std::string_view key_sv(
+            reinterpret_cast<const char *>(base + batch[i].key_ofs),
+            static_cast<size_t>(batch[i].key_len));
+        fn(key_sv, vo, vt, batch[i].payload, true);
+      }
+    }
+    depth = bres.new_depth;
+    if (bres.status != 1) {
+      check_status(bres.status);
+      break;
+    }
+  }
+}
+#endif
+
 // Direct internal in-order B-tree traversal over an immutable Buffer.
 // Routes through Z3-verified morphe_iter_init/next when LITE3CPP_USE_TELOS=1.
 template <bool IsArray, typename Fn>
@@ -192,6 +306,31 @@ std::string to_json_string(const Buffer &buffer, size_t ofs) {
     Type root_type = node.type();
     if (root_type == Type::Object) {
       root = yyjson_mut_obj(doc);
+#ifdef LITE3CPP_USE_TELOS
+      walk_btree_node_typed<false>(
+          base, bound, 0,
+          [&](std::string_view key, size_t val_ofs, Type vt, uint64_t payload,
+              bool has_decoded) {
+            if (!has_decoded) {
+              if (val_ofs < bound &&
+                  static_cast<Type>(base[val_ofs]) == Type::Invalid) {
+                return;
+              }
+              yyjson_mut_val *kval =
+                  yyjson_mut_strn(doc, key.data(), key.size());
+              yyjson_mut_obj_add(root, kval,
+                                 to_yyjson_val(buffer, val_ofs, doc, 1));
+              return;
+            }
+            if (vt == Type::Invalid) {
+              return;
+            }
+            yyjson_mut_val *kval = yyjson_mut_strn(doc, key.data(), key.size());
+            yyjson_mut_obj_add(
+                root, kval,
+                to_yyjson_val_decoded(buffer, val_ofs, vt, payload, doc, 1));
+          });
+#else
       walk_btree_node<false>(
           base, bound, 0, [&](std::string_view key, size_t val_ofs) {
             if (val_ofs < bound &&
@@ -203,8 +342,31 @@ std::string to_json_string(const Buffer &buffer, size_t ofs) {
             yyjson_mut_obj_add(root, kval,
                                to_yyjson_val(buffer, val_ofs, doc, 1));
           });
+#endif
     } else if (root_type == Type::Array) {
       root = yyjson_mut_arr(doc);
+#ifdef LITE3CPP_USE_TELOS
+      walk_btree_node_typed<true>(
+          base, bound, 0,
+          [&](std::string_view, size_t val_ofs, Type vt, uint64_t payload,
+              bool has_decoded) {
+            if (!has_decoded) {
+              if (val_ofs < bound &&
+                  static_cast<Type>(base[val_ofs]) == Type::Invalid) {
+                return;
+              }
+              yyjson_mut_arr_add_val(root,
+                                     to_yyjson_val(buffer, val_ofs, doc, 1));
+              return;
+            }
+            if (vt == Type::Invalid) {
+              return;
+            }
+            yyjson_mut_arr_add_val(
+                root,
+                to_yyjson_val_decoded(buffer, val_ofs, vt, payload, doc, 1));
+          });
+#else
       walk_btree_node<true>(
           base, bound, 0, [&](std::string_view, size_t val_ofs) {
             if (val_ofs < bound &&
@@ -214,6 +376,7 @@ std::string to_json_string(const Buffer &buffer, size_t ofs) {
             yyjson_mut_arr_add_val(root,
                                    to_yyjson_val(buffer, val_ofs, doc, 1));
           });
+#endif
     } else {
       root = yyjson_mut_null(doc);
     }
@@ -493,6 +656,31 @@ static yyjson_mut_val *to_yyjson_val(const Buffer &buffer, size_t ofs,
       throw lite3cpp::exception("Corrupt nested node");
     }
     yyjson_mut_val *obj = yyjson_mut_obj(doc);
+#ifdef LITE3CPP_USE_TELOS
+    walk_btree_node_typed<false>(
+        base, bound, ofs + 1,
+        [&](std::string_view key, size_t val_ofs, Type vt, uint64_t payload,
+            bool has_decoded) {
+          if (!has_decoded) {
+            if (val_ofs < bound &&
+                static_cast<Type>(base[val_ofs]) == Type::Invalid) {
+              return;
+            }
+            yyjson_mut_val *kval = yyjson_mut_strn(doc, key.data(), key.size());
+            yyjson_mut_obj_add(obj, kval,
+                               to_yyjson_val(buffer, val_ofs, doc, depth + 1));
+            return;
+          }
+          if (vt == Type::Invalid) {
+            return;
+          }
+          yyjson_mut_val *kval = yyjson_mut_strn(doc, key.data(), key.size());
+          yyjson_mut_obj_add(
+              obj, kval,
+              to_yyjson_val_decoded(buffer, val_ofs, vt, payload, doc,
+                                    depth + 1));
+        });
+#else
     walk_btree_node<false>(
         base, bound, ofs + 1, [&](std::string_view key, size_t val_ofs) {
           if (val_ofs < bound &&
@@ -503,6 +691,7 @@ static yyjson_mut_val *to_yyjson_val(const Buffer &buffer, size_t ofs,
           yyjson_mut_obj_add(obj, kval,
                              to_yyjson_val(buffer, val_ofs, doc, depth + 1));
         });
+#endif
     return obj;
   }
   case Type::Array: {
@@ -515,6 +704,28 @@ static yyjson_mut_val *to_yyjson_val(const Buffer &buffer, size_t ofs,
       throw lite3cpp::exception("Corrupt nested node");
     }
     yyjson_mut_val *arr = yyjson_mut_arr(doc);
+#ifdef LITE3CPP_USE_TELOS
+    walk_btree_node_typed<true>(
+        base, bound, ofs + 1,
+        [&](std::string_view, size_t val_ofs, Type vt, uint64_t payload,
+            bool has_decoded) {
+          if (!has_decoded) {
+            if (val_ofs < bound &&
+                static_cast<Type>(base[val_ofs]) == Type::Invalid) {
+              return;
+            }
+            yyjson_mut_arr_add_val(
+                arr, to_yyjson_val(buffer, val_ofs, doc, depth + 1));
+            return;
+          }
+          if (vt == Type::Invalid) {
+            return;
+          }
+          yyjson_mut_arr_add_val(
+              arr, to_yyjson_val_decoded(buffer, val_ofs, vt, payload, doc,
+                                         depth + 1));
+        });
+#else
     walk_btree_node<true>(
         base, bound, ofs + 1, [&](std::string_view, size_t val_ofs) {
           if (val_ofs < bound &&
@@ -524,6 +735,7 @@ static yyjson_mut_val *to_yyjson_val(const Buffer &buffer, size_t ofs,
           yyjson_mut_arr_add_val(
               arr, to_yyjson_val(buffer, val_ofs, doc, depth + 1));
         });
+#endif
     return arr;
   }
   default:

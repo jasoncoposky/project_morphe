@@ -229,18 +229,43 @@
             (then
               (ret (err (struct "MorpheLookupHit") i32 (i32 -2)))))
           (let count i64 (cast i64 (var kc_raw)))
-          ; 3-step branchless binary search over sorted hashes[0..count-1] (0 <= count <= 7).
-          ; All 3 loads are unconditionally in-bounds inside the 96-byte node -> pure cmov, zero mispredicts!
-          (let i i64 (i64 0))
-          (let h3 u32 (slice_load_u32_le (var buf) (add (var node_ofs) (i64 16))))
-          (if (and (lte (i64 4) (var count)) (lt (var h3) (var key_hash)))
-            (then (set i (i64 4))))
-          (let h_m2 u32 (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 8)) (mul (var i) (i64 4)))))
-          (if (and (lte (add (var i) (i64 2)) (var count)) (lt (var h_m2) (var key_hash)))
-            (then (set i (add (var i) (i64 2)))))
-          (let h_m1 u32 (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 4)) (mul (var i) (i64 4)))))
-          (if (and (lte (add (var i) (i64 1)) (var count)) (lt (var h_m1) (var key_hash)))
-            (then (set i (add (var i) (i64 1)))))
+          ; Unrolled 7-slot speculative scan (8 linear CFG paths for fast Z3, distinct BTB PC per slot,
+          ; zero cmov data-dependency latency on B-tree pointer chasing).
+          (let i i64 (var count))
+          (if (gt (var count) (i64 0))
+            (then
+              (if (gte (slice_load_u32_le (var buf) (add (var node_ofs) (i64 4))) (var key_hash))
+                (then (set i (i64 0)))
+                (else
+                  (if (gt (var count) (i64 1))
+                    (then
+                      (if (gte (slice_load_u32_le (var buf) (add (var node_ofs) (i64 8))) (var key_hash))
+                        (then (set i (i64 1)))
+                        (else
+                          (if (gt (var count) (i64 2))
+                            (then
+                              (if (gte (slice_load_u32_le (var buf) (add (var node_ofs) (i64 12))) (var key_hash))
+                                (then (set i (i64 2)))
+                                (else
+                                  (if (gt (var count) (i64 3))
+                                    (then
+                                      (if (gte (slice_load_u32_le (var buf) (add (var node_ofs) (i64 16))) (var key_hash))
+                                        (then (set i (i64 3)))
+                                        (else
+                                          (if (gt (var count) (i64 4))
+                                            (then
+                                              (if (gte (slice_load_u32_le (var buf) (add (var node_ofs) (i64 20))) (var key_hash))
+                                                (then (set i (i64 4)))
+                                                (else
+                                                  (if (gt (var count) (i64 5))
+                                                    (then
+                                                      (if (gte (slice_load_u32_le (var buf) (add (var node_ofs) (i64 24))) (var key_hash))
+                                                        (then (set i (i64 5)))
+                                                        (else
+                                                          (if (gt (var count) (i64 6))
+                                                            (then
+                                                              (if (gte (slice_load_u32_le (var buf) (add (var node_ofs) (i64 28))) (var key_hash))
+                                                                (then (set i (i64 6))))))))))))))))))))))))))))))
           (if (lt (var i) (var count))
             (then
               (if (eq (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 4)) (mul (var i) (i64 4))))
@@ -322,11 +347,11 @@
       (let kh u32 (call "h::fn:morphe_djb2_hash" (var key)))
       (ret (call "fn:find_key_core" (var buf) (var root_ofs) (var key) (var kh)))))
 
-  ; Fused single-call lookup + decode for Int64 (error: -1 not found, -2 corrupt, -3 type mismatch, -4 max height).
-  (fn "fn:morphe_get_i64"
-    (name "morphe_get_i64")
-    (export_c true)
-    (vis public)
+  ; Private internalized lookup + Int64 decode core (AlwaysInlined into both hashed & by_name entry points).
+  (fn "fn:get_i64_core"
+    (name "get_i64_core")
+    (export_c false)
+    (vis private)
     (params (buf (slice u8)) (root_ofs i64) (key (slice u8)) (key_hash u32))
     (ret (result i64 i32))
     (effects read_mem)
@@ -346,7 +371,18 @@
         (arm "Err" e
           (ret (err i64 i32 (var e)))))))
 
-  ; Single-call fused hash + lookup + Int64 decode for runtime unhashed keys (zero cross-TU hash call).
+  ; Fused single-call lookup + decode for Int64 (error: -1 not found, -2 corrupt, -3 type mismatch, -4 max height).
+  (fn "fn:morphe_get_i64"
+    (name "morphe_get_i64")
+    (export_c true)
+    (vis public)
+    (params (buf (slice u8)) (root_ofs i64) (key (slice u8)) (key_hash u32))
+    (ret (result i64 i32))
+    (effects read_mem)
+    (body
+      (ret (call "fn:get_i64_core" (var buf) (var root_ofs) (var key) (var key_hash)))))
+
+  ; Single-call fused hash + lookup + Int64 decode for runtime unhashed keys (zero PLT call!).
   (fn "fn:morphe_get_i64_by_name"
     (name "morphe_get_i64_by_name")
     (export_c true)
@@ -356,25 +392,13 @@
     (effects read_mem)
     (body
       (let kh u32 (call "h::fn:morphe_djb2_hash" (var key)))
-      (ret (call "fn:morphe_get_i64" (var buf) (var root_ofs) (var key) (var kh)))))
+      (ret (call "fn:get_i64_core" (var buf) (var root_ofs) (var key) (var kh)))))
 
-  ; Single-call fused hash + lookup + String span decode for runtime unhashed keys.
-  (fn "fn:morphe_get_str_by_name"
-    (name "morphe_get_str_by_name")
-    (export_c true)
-    (vis public)
-    (params (buf (slice u8)) (root_ofs i64) (key (slice u8)))
-    (ret (result (struct "MorpheByteSpan") i32))
-    (effects read_mem)
-    (body
-      (let kh u32 (call "h::fn:morphe_djb2_hash" (var key)))
-      (ret (call "fn:morphe_get_str" (var buf) (var root_ofs) (var key) (var kh)))))
-
-  ; Fused single-call lookup + decode for String span (error: -1 not found/type mismatch, -2 corrupt, -4 max height).
-  (fn "fn:morphe_get_str"
-    (name "morphe_get_str")
-    (export_c true)
-    (vis public)
+  ; Private internalized lookup + String span decode core (AlwaysInlined into both hashed & by_name entry points).
+  (fn "fn:get_str_core"
+    (name "get_str_core")
+    (export_c false)
+    (vis private)
     (params (buf (slice u8)) (root_ofs i64) (key (slice u8)) (key_hash u32))
     (ret (result (struct "MorpheByteSpan") i32))
     (effects read_mem)
@@ -399,6 +423,29 @@
                    (struct_init "MorpheByteSpan" (var data_ofs) (var sz)))))
         (arm "Err" e
           (ret (err (struct "MorpheByteSpan") i32 (var e)))))))
+
+  ; Single-call fused hash + lookup + String span decode for runtime unhashed keys (zero PLT call!).
+  (fn "fn:morphe_get_str_by_name"
+    (name "morphe_get_str_by_name")
+    (export_c true)
+    (vis public)
+    (params (buf (slice u8)) (root_ofs i64) (key (slice u8)))
+    (ret (result (struct "MorpheByteSpan") i32))
+    (effects read_mem)
+    (body
+      (let kh u32 (call "h::fn:morphe_djb2_hash" (var key)))
+      (ret (call "fn:get_str_core" (var buf) (var root_ofs) (var key) (var kh)))))
+
+  ; Fused single-call lookup + decode for String span (error: -1 not found/type mismatch, -2 corrupt, -4 max height).
+  (fn "fn:morphe_get_str"
+    (name "morphe_get_str")
+    (export_c true)
+    (vis public)
+    (params (buf (slice u8)) (root_ofs i64) (key (slice u8)) (key_hash u32))
+    (ret (result (struct "MorpheByteSpan") i32))
+    (effects read_mem)
+    (body
+      (ret (call "fn:get_str_core" (var buf) (var root_ofs) (var key) (var key_hash)))))
 
   ; Array B-tree lookup matching lite3cpp::lookup_noexcept_t<true>.
   ; Error codes match morphe_find_key (-1 not found, -2 corrupt, -4 max height exceeded).

@@ -169,7 +169,7 @@ if(_morphe_enable_telos)
         )
     endif()
     target_link_libraries(morphe PUBLIC morphe_telos)
-    target_compile_definitions(morphe PRIVATE LITE3CPP_USE_TELOS=1)
+    target_compile_definitions(morphe PUBLIC LITE3CPP_USE_TELOS=1)
 endif()
 
 if(NOT MSVC)

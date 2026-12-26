@@ -821,6 +821,37 @@ inline IterBatchResult iter_next_batch(const uint8_t* base,
     return IterBatchResult{r.status, r.new_depth, r.count};
 }
 
+struct IterTypedBatchEntry {
+    uint64_t key_ofs = 0;
+    uint64_t key_len = 0;
+    uint64_t packed_val = 0; // low 56 bits = val_ofs, top 8 bits = val_type
+    uint64_t payload = 0;    // Z3-verified decoded scalar or validated String/Bytes length
+    size_t val_ofs() const noexcept { return static_cast<size_t>(packed_val & 0x00FFFFFFFFFFFFFFULL); }
+    uint8_t val_type() const noexcept { return static_cast<uint8_t>(packed_val >> 56); }
+};
+static_assert(sizeof(IterTypedBatchEntry) == 32, "IterTypedBatchEntry must match Telos 32-byte layout");
+
+inline IterBatchResult iter_next_typed_batch(const uint8_t* base,
+                                             size_t bound,
+                                             bool is_array,
+                                             int32_t cur_depth,
+                                             uint8_t* stack_buf,
+                                             IterTypedBatchEntry* out_entries,
+                                             size_t max_entries) noexcept {
+    if ((base == nullptr && bound > 0) || bound > kMaxSliceLen ||
+        stack_buf == nullptr || out_entries == nullptr || max_entries == 0) [[unlikely]] {
+        return IterBatchResult{-2, -1, 0};
+    }
+    const auto r = ::morphe_iter_next_typed_batch(
+        make_slice(base, bound),
+        is_array,
+        cur_depth,
+        make_mut_slice(stack_buf, kIterStackBytes),
+        make_mut_slice(reinterpret_cast<uint8_t*>(out_entries), max_entries * sizeof(IterTypedBatchEntry)),
+        static_cast<int64_t>(max_entries));
+    return IterBatchResult{r.status, r.new_depth, r.count};
+}
+
 } // namespace lite3cpp::telos_shim
 
 #endif // LITE3CPP_USE_TELOS

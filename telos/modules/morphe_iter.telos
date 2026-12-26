@@ -35,6 +35,42 @@
     (field new_depth i32)
     (field count i32))
 
+  ; Cold multi-byte key-tag decode result (kept out-of-line via _slow suffix in LTO).
+  (struct "MorpheKeyDecode"
+    (vis private)
+    (field status i32)
+    (field key_ofs i64)
+    (field key_len i64)
+    (field val_ofs i64))
+
+  (fn "fn:iter_decode_key_slow"
+    (name "iter_decode_key_slow")
+    (export_c false)
+    (vis private)
+    (params (buf (slice u8)) (kv_ofs i64))
+    (ret (struct "MorpheKeyDecode"))
+    (effects read_mem)
+    (body
+      (let buf_len i64 (slice_len (var buf)))
+      (match (call "kt::fn:morphe_decode_key_tag" (var buf) (var kv_ofs))
+        (arm "Ok" dec
+          (let klen_i64 i64 (cast i64 (field (var dec) klen_with_null)))
+          (let tb_i64 i64 (cast i64 (field (var dec) tag_bytes)))
+          (if (or (lt (var klen_i64) (i64 1))
+                  (or (lt (var tb_i64) (i64 1)) (gt (var tb_i64) (i64 4))))
+            (then
+              (ret (struct_init "MorpheKeyDecode" (i32 -3) (i64 0) (i64 0) (i64 0)))))
+          (if (or (lt (var kv_ofs) (i64 0)) (gt (var kv_ofs) (sub (var buf_len) (var tb_i64))))
+            (then
+              (ret (struct_init "MorpheKeyDecode" (i32 -3) (i64 0) (i64 0) (i64 0)))))
+          (let k_ofs i64 (add (var kv_ofs) (var tb_i64)))
+          (if (gt (var klen_i64) (sub (var buf_len) (var k_ofs)))
+            (then
+              (ret (struct_init "MorpheKeyDecode" (i32 -3) (i64 0) (i64 0) (i64 0)))))
+          (ret (struct_init "MorpheKeyDecode" (i32 1) (var k_ofs) (sub (var klen_i64) (i64 1)) (add (var k_ofs) (var klen_i64)))))
+        (arm "Err" _e
+          (ret (struct_init "MorpheKeyDecode" (i32 -3) (i64 0) (i64 0) (i64 0)))))))
+
   ; Pure helpers (100% path-complete tested).
   (fn "fn:iter_is_container_type"
     (name "iter_is_container_type")
@@ -148,31 +184,14 @@
                               (set decoded_fast (bool true))))))))
                   (if (not (var decoded_fast))
                     (then
-                      (match (call "kt::fn:morphe_decode_key_tag" (var buf) (var kv_ofs))
-                        (arm "Ok" dec
-                          (let klen_i64 i64 (cast i64 (field (var dec) klen_with_null)))
-                          (let tb_i64 i64 (cast i64 (field (var dec) tag_bytes)))
-                          (if (or (lt (var klen_i64) (i64 1))
-                                  (or (lt (var tb_i64) (i64 1)) (gt (var tb_i64) (i64 4))))
-                            (then
-                              (ret (ok (struct "MorpheIterStep") i32
-                                       (struct_init "MorpheIterStep" (i32 -3) (i32 -1) (var is_array) (var node_gen) (i64 0) (i64 0) (i64 0) (cast u8 (u32 8)))))))
-                          (if (or (lt (var kv_ofs) (i64 0)) (gt (var kv_ofs) (sub (var buf_len) (var tb_i64))))
-                            (then
-                              (ret (ok (struct "MorpheIterStep") i32
-                                       (struct_init "MorpheIterStep" (i32 -3) (i32 -1) (var is_array) (var node_gen) (i64 0) (i64 0) (i64 0) (cast u8 (u32 8)))))))
-                          (let k_ofs i64 (add (var kv_ofs) (var tb_i64)))
-                          (if (gt (var klen_i64) (sub (var buf_len) (var k_ofs)))
-                            (then
-                              (ret (ok (struct "MorpheIterStep") i32
-                                       (struct_init "MorpheIterStep" (i32 -3) (i32 -1) (var is_array) (var node_gen) (i64 0) (i64 0) (i64 0) (cast u8 (u32 8)))))))
-                          (set key_ofs (var k_ofs))
-                          (set key_len (sub (var klen_i64) (i64 1)))
-                          (set val_ofs (add (var k_ofs) (var klen_i64))))
-                        (arm "Err" e
-                          (let _err i32 (var e))
+                      (let dk (struct "MorpheKeyDecode") (call "fn:iter_decode_key_slow" (var buf) (var kv_ofs)))
+                      (if (neq (field (var dk) status) (i32 1))
+                        (then
                           (ret (ok (struct "MorpheIterStep") i32
-                                   (struct_init "MorpheIterStep" (i32 -3) (i32 -1) (var is_array) (var node_gen) (i64 0) (i64 0) (i64 0) (cast u8 (u32 8)))))))))))
+                                   (struct_init "MorpheIterStep" (i32 -3) (i32 -1) (var is_array) (var node_gen) (i64 0) (i64 0) (i64 0) (cast u8 (u32 8)))))))
+                      (set key_ofs (field (var dk) key_ofs))
+                      (set key_len (field (var dk) key_len))
+                      (set val_ofs (field (var dk) val_ofs))))))
               (if (or (lt (var val_ofs) (i64 0)) (gte (var val_ofs) (var buf_len)))
                 (then
                   (ret (ok (struct "MorpheIterStep") i32
@@ -345,6 +364,8 @@
         (then (set lim (i64 32))))
       (if (lt (slice_len (var out_entries)) (mul (var lim) (i64 24)))
         (then (ret (struct_init "MorpheIterBatch" (i32 -2) (i32 -1) (i32 0)))))
+      (let buf_len i64 (slice_len (var buf)))
+      (let max_node_ofs i64 (sub (var buf_len) (i64 96)))
       (let depth i32 (var cur_depth))
       (let produced i64 (i64 0))
       (let status i32 (i32 1))
@@ -363,36 +384,116 @@
               (set status (i32 0))
               (set active (i64 0)))
             (else
-              (match (call "fn:iter_step_from_stack" (var buf) (var is_array) (u32 0) (var depth) (var stack))
-                (arm "Ok" st
-                  (let sc i32 (field (var st) status))
-                  (let nd i32 (field (var st) new_depth))
-                  (if (or (lt (var nd) (i32 -1)) (gt (var nd) (i32 9)))
+              (let did_leaf i64 (i64 0))
+              (let f_ofs i64 (call "fn:iter_frame_ofs" (var depth)))
+              (let l_ofs i64 (cast i64 (slice_load_u64_le (var stack) (var f_ofs))))
+              (if (and (gte (var l_ofs) (i64 0)) (lte (var l_ofs) (var max_node_ofs)))
+                (then
+                  (if (eq (slice_load_u32_le (var buf) (add (var l_ofs) (i64 64))) (u32 0))
                     (then
+                      (let l_kc_raw u32 (call "nl::fn:node_key_count_raw" (var buf) (var l_ofs)))
+                      (let l_kidx i64 (cast i64 (slice_load_u64_le (var stack) (add (var f_ofs) (i64 8)))))
+                      (if (and (lte (var l_kc_raw) (u32 7))
+                               (and (gte (var l_kidx) (i64 0)) (lt (var l_kidx) (cast i64 (var l_kc_raw)))))
+                        (then
+                          (let l_kc i64 (cast i64 (var l_kc_raw)))
+                          (let prod0 i64 (var produced))
+                          (let l_ok i64 (i64 1))
+                          (let l_emitted i64 (i64 0))
+                          (while (and (eq (var l_ok) (i64 1))
+                                      (and (lt (var l_kidx) (var l_kc)) (lt (var produced) (var lim))))
+                            (invariant (and (gte (var l_kidx) (i64 0))
+                                            (and (lte (var l_kidx) (var l_kc))
+                                                 (and (gte (var produced) (var prod0))
+                                                      (and (lte (var produced) (var lim))
+                                                           (and (gte (var l_ok) (i64 0))
+                                                                (and (lte (var l_ok) (i64 1))
+                                                                     (and (gte (var l_emitted) (i64 0))
+                                                                          (and (lte (var l_emitted) (var l_kidx))
+                                                                               (eq (var produced) (add (var prod0) (var l_emitted))))))))))))
+                            (decreases (add (mul (sub (var l_kc) (var l_kidx)) (i64 2)) (var l_ok)))
+                            (body
+                              (let kv_o i64 (cast i64 (slice_load_u32_le (var buf) (add (add (var l_ofs) (i64 36)) (mul (var l_kidx) (i64 4))))))
+                              (let ko_l i64 (i64 0))
+                              (let kl_l i64 (i64 0))
+                              (let vo_l i64 (i64 -1))
+                              (if (var is_array)
+                                (then (set vo_l (var kv_o)))
+                                (else
+                                  (if (and (gte (var kv_o) (i64 0)) (lt (var kv_o) (var buf_len)))
+                                    (then
+                                      (let b0_l u32 (cast u32 (slice_index (var buf) (var kv_o))))
+                                      (if (eq (& (var b0_l) (u32 3)) (u32 0))
+                                        (then
+                                          (let kl_w i64 (cast i64 (>> (var b0_l) (u32 2))))
+                                          (let ko_w i64 (add (var kv_o) (i64 1)))
+                                          (if (and (gte (var kl_w) (i64 1)) (lte (var kl_w) (sub (var buf_len) (var ko_w))))
+                                            (then
+                                              (set ko_l (var ko_w))
+                                              (set kl_l (sub (var kl_w) (i64 1)))
+                                              (set vo_l (add (var ko_w) (var kl_w)))))))))))
+                              (if (and (gte (var vo_l) (i64 0)) (lt (var vo_l) (var buf_len)))
+                                (then
+                                  (let vt_l u8 (slice_index (var buf) (var vo_l)))
+                                  (if (neq (cast u32 (var vt_l)) (u32 8))
+                                    (then
+                                      (let bo_l i64 (mul (var produced) (i64 24)))
+                                      (let pv_l u64 (| (& (cast u64 (var vo_l)) (u64 72057594037927935)) (<< (cast u64 (var vt_l)) (u64 56))))
+                                      (slice_store_u64_le out_entries (var bo_l) (cast u64 (var ko_l)))
+                                      (slice_store_u64_le out_entries (add (var bo_l) (i64 8)) (cast u64 (var kl_l)))
+                                      (slice_store_u64_le out_entries (add (var bo_l) (i64 16)) (var pv_l))
+                                      (set produced (add (var produced) (i64 1)))
+                                      (set l_emitted (add (var l_emitted) (i64 1)))))
+                                  (set l_kidx (add (var l_kidx) (i64 1))))
+                                (else
+                                  (set l_ok (i64 0))))))
+                          (if (and (eq (var l_ok) (i64 1)) (gte (var l_kidx) (var l_kc)))
+                            (then
+                              (set depth (sub (var depth) (i32 1)))
+                              (if (gt (var l_emitted) (i64 0))
+                                (then (set did_leaf (i64 1)))
+                                (else
+                                  (if (lt (var depth) (i32 0))
+                                    (then
+                                      (set status (i32 0))
+                                      (set active (i64 0))
+                                      (set did_leaf (i64 1)))))))
+                            (else
+                              (slice_store_u64_le stack (add (var f_ofs) (i64 8)) (cast u64 (var l_kidx)))
+                              (if (gt (var l_emitted) (i64 0))
+                                (then (set did_leaf (i64 1))))))))))))
+              (if (and (eq (var did_leaf) (i64 0)) (and (eq (var active) (i64 1)) (lt (var produced) (var lim))))
+                (then
+                  (match (call "fn:iter_step_from_stack" (var buf) (var is_array) (u32 0) (var depth) (var stack))
+                    (arm "Ok" st
+                      (let sc i32 (field (var st) status))
+                      (let nd i32 (field (var st) new_depth))
+                      (if (or (lt (var nd) (i32 -1)) (gt (var nd) (i32 9)))
+                        (then
+                          (set status (i32 -2))
+                          (set depth (i32 -1))
+                          (set active (i64 0)))
+                        (else
+                          (set depth (var nd))
+                          (if (eq (var sc) (i32 1))
+                            (then
+                              (let base_o i64 (mul (var produced) (i64 24)))
+                              (let ko u64 (cast u64 (field (var st) key_ofs)))
+                              (let kl u64 (cast u64 (field (var st) key_len)))
+                              (let vo u64 (cast u64 (field (var st) val_ofs)))
+                              (let vt u64 (cast u64 (field (var st) val_type)))
+                              (let packed_v u64 (| (& (var vo) (u64 72057594037927935)) (<< (var vt) (u64 56))))
+                              (slice_store_u64_le out_entries (var base_o) (var ko))
+                              (slice_store_u64_le out_entries (add (var base_o) (i64 8)) (var kl))
+                              (slice_store_u64_le out_entries (add (var base_o) (i64 16)) (var packed_v))
+                              (set produced (add (var produced) (i64 1))))
+                            (else
+                              (set status (var sc))
+                              (set active (i64 0)))))))
+                    (arm "Err" _e
                       (set status (i32 -2))
                       (set depth (i32 -1))
-                      (set active (i64 0)))
-                    (else
-                      (set depth (var nd))
-                      (if (eq (var sc) (i32 1))
-                        (then
-                          (let base_o i64 (mul (var produced) (i64 24)))
-                          (let ko u64 (cast u64 (field (var st) key_ofs)))
-                          (let kl u64 (cast u64 (field (var st) key_len)))
-                          (let vo u64 (cast u64 (field (var st) val_ofs)))
-                          (let vt u64 (cast u64 (field (var st) val_type)))
-                          (let packed_v u64 (| (& (var vo) (u64 72057594037927935)) (<< (var vt) (u64 56))))
-                          (slice_store_u64_le out_entries (var base_o) (var ko))
-                          (slice_store_u64_le out_entries (add (var base_o) (i64 8)) (var kl))
-                          (slice_store_u64_le out_entries (add (var base_o) (i64 16)) (var packed_v))
-                          (set produced (add (var produced) (i64 1))))
-                        (else
-                          (set status (var sc))
-                          (set active (i64 0)))))))
-                (arm "Err" _e
-                  (set status (i32 -2))
-                  (set depth (i32 -1))
-                  (set active (i64 0))))))))
+                      (set active (i64 0))))))))))
       (ret (struct_init "MorpheIterBatch" (var status) (var depth) (cast i32 (var produced))))))
 
   (test "test:container_obj" (target "fn:iter_is_container_type") (args (u32 6)) (expect (bool true)))

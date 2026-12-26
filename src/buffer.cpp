@@ -2934,21 +2934,7 @@ BufferView::try_get_bool(size_t ofs, const HashedKey &key) const noexcept {
   return telos_shim::read_bool(m_data, m_size, hit.val_ofs);
 }
 
-std::optional<int64_t>
-BufferView::try_get_i64(size_t ofs, const HashedKey &key) const noexcept {
-  const auto r = telos_shim::get_i64_fused(m_data, m_size, ofs, key.key, key.hash);
-  if (r.err != 0)
-    return std::nullopt;
-  return r.value;
-}
-
-std::optional<int64_t>
-BufferView::try_get_i64_sv(size_t ofs, std::string_view key) const noexcept {
-  const auto r = telos_shim::get_i64_by_name(m_data, m_size, ofs, key);
-  if (r.err != 0)
-    return std::nullopt;
-  return r.value;
-}
+// try_get_i64 / try_get_i64_sv are defined inline in include/buffer_view.hpp when LITE3CPP_USE_TELOS is set.
 
 std::optional<double>
 BufferView::try_get_f64(size_t ofs, const HashedKey &key) const noexcept {
@@ -2958,21 +2944,7 @@ BufferView::try_get_f64(size_t ofs, const HashedKey &key) const noexcept {
   return telos_shim::read_f64(m_data, m_size, hit.val_ofs);
 }
 
-std::optional<std::string_view>
-BufferView::try_get_str(size_t ofs, const HashedKey &key) const noexcept {
-  const auto r = telos_shim::get_str_fused(m_data, m_size, ofs, key.key, key.hash);
-  if (r.err != 0)
-    return std::nullopt;
-  return r.value;
-}
-
-std::optional<std::string_view>
-BufferView::try_get_str_sv(size_t ofs, std::string_view key) const noexcept {
-  const auto r = telos_shim::get_str_by_name(m_data, m_size, ofs, key);
-  if (r.err != 0)
-    return std::nullopt;
-  return r.value;
-}
+// try_get_str / try_get_str_sv are defined inline in include/buffer_view.hpp when LITE3CPP_USE_TELOS is set.
 
 std::optional<std::span<const std::byte>>
 BufferView::try_get_bytes(size_t ofs, const HashedKey &key) const noexcept {

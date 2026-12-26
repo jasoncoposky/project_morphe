@@ -46,6 +46,10 @@
     {
       "name": "morphe_iter",
       "path": "modules/morphe_iter.telos"
+    },
+    {
+      "name": "morphe_iter_typed",
+      "path": "modules/morphe_iter_typed.telos"
     }
   ],
   "schema_version": 1,
