@@ -1046,4 +1046,532 @@
                          (var node_sk) (var count) (var i) (var r0_gt) (var rt_gt) (bool true)
                          (var key) (var key_hash) (var val)))))))
       (ret (i64 0))))
+
+  ; Tiny private branchless lower-bound helper (LTO AlwaysInlined; keeps Z3 modular and fast!).
+  (fn "fn:find_slot_u32_fast"
+    (name "find_slot_u32_fast")
+    (export_c false)
+    (vis private)
+    (params (buf (mut_slice u8)) (node_ofs i64) (count i64) (key_hash u32))
+    (ret i64)
+    (effects read_mem)
+    (requires
+      (and (gte (var node_ofs) (i64 0))
+      (and (gte (slice_len (var buf)) (i64 96))
+      (and (lte (var node_ofs) (sub (slice_len (var buf)) (i64 96)))
+      (and (gte (var count) (i64 0))
+           (lt (var count) (i64 7)))))))
+    (ensures (and (gte (var result) (i64 0)) (lte (var result) (var count))))
+    (body
+      (let i i64 (i64 0))
+      (let h3 u32 (slice_load_u32_le (var buf) (add (var node_ofs) (i64 16))))
+      (if (and (lte (i64 4) (var count)) (lt (var h3) (var key_hash)))
+        (then (set i (i64 4))))
+      (let h_m2 u32 (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 8)) (mul (var i) (i64 4)))))
+      (if (and (lte (add (var i) (i64 2)) (var count)) (lt (var h_m2) (var key_hash)))
+        (then (set i (add (var i) (i64 2)))))
+      (let h_m1 u32 (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 4)) (mul (var i) (i64 4)))))
+      (if (and (lte (add (var i) (i64 1)) (var count)) (lt (var h_m1) (var key_hash)))
+        (then (set i (add (var i) (i64 1)))))
+      (ret (var i))))
+
+  ; Loop-free private leaf-commit helper for Bytes (LTO AlwaysInlined!).
+  (fn "fn:commit_bytes_leaf_fast"
+    (name "commit_bytes_leaf_fast")
+    (export_c false)
+    (vis private)
+    (params
+      (buf (mut_slice u8))
+      (used_size i64)
+      (root_ofs i64)
+      (node_ofs i64)
+      (node_sk u32)
+      (count i64)
+      (slot_i i64)
+      (r0_gt u32)
+      (rt_gt u32)
+      (key (slice u8))
+      (key_hash u32)
+      (val (slice u8)))
+    (ret i64)
+    (effects read_mem write_mem)
+    (requires
+      (and (gte (var used_size) (i64 96))
+      (and (lte (var used_size) (slice_len (var buf)))
+      (and (lte (var used_size) (i64 4294965000))
+      (and (gte (var root_ofs) (i64 0))
+      (and (lte (var root_ofs) (sub (var used_size) (i64 96)))
+      (and (gte (var node_ofs) (i64 0))
+      (and (lte (var node_ofs) (sub (var used_size) (i64 96)))
+      (and (gte (var count) (i64 0))
+      (and (lt (var count) (i64 7))
+      (and (gte (var slot_i) (i64 0))
+      (and (lte (var slot_i) (var count))
+      (and (lte (slice_len (var key)) (i64 32))
+      (and (lte (slice_len (var val)) (i64 4294965000))
+           (lte (add (add (add (var used_size) (slice_len (var key))) (slice_len (var val))) (i64 7))
+                (slice_len (var buf)))))))))))))))))
+    (body
+      (let key_len i64 (slice_len (var key)))
+      (let val_len i64 (slice_len (var val)))
+      (let vstart i64 (add (add (var used_size) (var key_len)) (i64 2)))
+      (let p_ofs i64 (add (var vstart) (i64 5)))
+      (let new_used i64 (add (var p_ofs) (var val_len)))
+
+      (let tag_b u8 (cast u8 (<< (cast u32 (add (var key_len) (i64 1))) (u32 2))))
+      (slice_set buf (var used_size) (var tag_b))
+      (if (and (gt (var key_len) (i64 0)) (lte (var key_len) (i64 32)))
+        (then (slice_copy (var buf) (add (var used_size) (i64 1)) (var key) (i64 0) (var key_len))))
+      (slice_set buf (add (add (var used_size) (i64 1)) (var key_len)) (cast u8 (u32 0)))
+
+      (slice_set buf (var vstart) (cast u8 (u32 4)))
+      (slice_store_u32_le buf (add (var vstart) (i64 1)) (cast u32 (var val_len)))
+      (if (gt (var val_len) (i64 0))
+        (then
+          (if (or (lt (slice_len (var buf)) (var val_len))
+                  (gt (var p_ofs) (sub (slice_len (var buf)) (var val_len))))
+            (then (ret (i64 0))))
+          (slice_copy (var buf) (var p_ofs) (var val) (i64 0) (var val_len))))
+
+      (let slot_bytes i64 (mul (var slot_i) (i64 4)))
+      (let shift_bytes i64 (mul (sub (var count) (var slot_i)) (i64 4)))
+      (if (and (gt (var shift_bytes) (i64 0)) (lte (var shift_bytes) (i64 28)))
+        (then
+          (slice_copy (var buf) (add (add (var node_ofs) (i64 8)) (var slot_bytes))
+                      (var buf) (add (add (var node_ofs) (i64 4)) (var slot_bytes))
+                      (var shift_bytes))
+          (slice_copy (var buf) (add (add (var node_ofs) (i64 40)) (var slot_bytes))
+                      (var buf) (add (add (var node_ofs) (i64 36)) (var slot_bytes))
+                      (var shift_bytes))))
+
+      (slice_store_u32_le buf (add (add (var node_ofs) (i64 4)) (var slot_bytes)) (var key_hash))
+      (slice_store_u32_le buf (add (add (var node_ofs) (i64 36)) (var slot_bytes)) (cast u32 (var used_size)))
+
+      (let new_sk u32 (| (& (var node_sk) (u32 4294967288)) (& (cast u32 (add (var count) (i64 1))) (u32 7))))
+      (slice_store_u32_le buf (add (var node_ofs) (i64 32)) (var new_sk))
+
+      (let r0_next u32 (call "nw::fn:pack_gen_type"
+                             (add (call "nl::fn:unpack_node_gen" (var r0_gt)) (u32 1))
+                             (call "nl::fn:unpack_node_type" (var r0_gt))))
+      (slice_store_u32_le buf (i64 0) (var r0_next))
+      (if (neq (var root_ofs) (i64 0))
+        (then
+          (let rt_next u32 (call "nw::fn:pack_gen_type"
+                                 (add (call "nl::fn:unpack_node_gen" (var rt_gt)) (u32 1))
+                                 (call "nl::fn:unpack_node_type" (var rt_gt))))
+          (slice_store_u32_le buf (var root_ofs) (var rt_next))))
+      (ret (var new_used))))
+
+  ; Fast-path Z3-verified Bytes insert (non-full leaf; falls back cleanly with 0 on split/collision).
+  (fn "fn:morphe_set_bytes_fast"
+    (name "morphe_set_bytes_fast")
+    (export_c true)
+    (vis public)
+    (params
+      (buf (mut_slice u8))
+      (used_size i64)
+      (root_ofs i64)
+      (key (slice u8))
+      (key_hash u32)
+      (val (slice u8)))
+    (ret i64)
+    (effects read_mem write_mem)
+    (body
+      (let buf_len i64 (slice_len (var buf)))
+      (let key_len i64 (slice_len (var key)))
+      (let val_len i64 (slice_len (var val)))
+      (if (or (lt (var used_size) (i64 96))
+              (or (gt (var used_size) (var buf_len))
+                  (gt (var used_size) (i64 4294965000))))
+        (then (ret (i64 0))))
+      (let max_node_ofs i64 (sub (var used_size) (i64 96)))
+      (if (or (lt (var root_ofs) (i64 0))
+              (or (gt (var root_ofs) (var max_node_ofs))
+                  (or (gt (var key_len) (i64 32))
+                      (gt (var val_len) (i64 4294965000)))))
+        (then (ret (i64 0))))
+      (if (gt (add (add (add (var used_size) (var key_len)) (var val_len)) (i64 7)) (var buf_len))
+        (then (ret (i64 0))))
+
+      (let r0_gt u32 (slice_load_u32_le (var buf) (i64 0)))
+      (let rt_gt u32 (slice_load_u32_le (var buf) (var root_ofs)))
+      (if (neq (call "nl::fn:unpack_node_type" (var rt_gt)) (u32 6))
+        (then (ret (i64 0))))
+
+      (let node_ofs i64 (var root_ofs))
+      (let depth i32 (i32 0))
+      (while (lt (var depth) (i32 12))
+        (invariant
+          (and (gte (var depth) (i32 0))
+          (and (lte (var depth) (i32 12))
+          (and (gte (var node_ofs) (i64 0))
+               (lte (var node_ofs) (var max_node_ofs))))))
+        (decreases (sub (i32 12) (var depth)))
+        (body
+          (let node_sk u32 (slice_load_u32_le (var buf) (add (var node_ofs) (i64 32))))
+          (let count i64 (cast i64 (& (var node_sk) (u32 7))))
+          (if (gte (var count) (i64 7))
+            (then (ret (i64 0))))
+
+          (let i i64 (call "fn:find_slot_u32_fast" (var buf) (var node_ofs) (var count) (var key_hash)))
+
+          (if (lt (var i) (var count))
+            (then
+              (if (eq (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 4)) (mul (var i) (i64 4))))
+                      (var key_hash))
+                (then (ret (i64 0))))))
+
+          (let c0 u32 (slice_load_u32_le (var buf) (add (var node_ofs) (i64 64))))
+          (let descended i64 (i64 0))
+          (if (neq (var c0) (u32 0))
+            (then
+              (let next_u32 u32 (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 64)) (mul (var i) (i64 4)))))
+              (if (neq (var next_u32) (u32 0))
+                (then
+                  (let next_ofs i64 (cast i64 (var next_u32)))
+                  (if (or (gt (var next_ofs) (var max_node_ofs)) (gte (var depth) (i32 11)))
+                    (then (ret (i64 0))))
+                  (set node_ofs (var next_ofs))
+                  (set depth (add (var depth) (i32 1)))
+                  (set descended (i64 1))))))
+
+          (if (eq (var descended) (i64 0))
+            (then
+              (ret (call "fn:commit_bytes_leaf_fast"
+                         (var buf) (var used_size) (var root_ofs) (var node_ofs)
+                         (var node_sk) (var count) (var i) (var r0_gt) (var rt_gt)
+                         (var key) (var key_hash) (var val)))))))
+      (ret (i64 0))))
+
+  ; Private leaf-commit helper for nested Object (6) or Array (7) node creation.
+  ; Returns new_used (> 0) where the created child node starts at (new_used - 96).
+  (fn "fn:commit_node_leaf_fast"
+    (name "commit_node_leaf_fast")
+    (export_c false)
+    (vis private)
+    (params
+      (buf (mut_slice u8))
+      (used_size i64)
+      (root_ofs i64)
+      (node_ofs i64)
+      (node_sk u32)
+      (count i64)
+      (slot_i i64)
+      (r0_gt u32)
+      (rt_gt u32)
+      (key (slice u8))
+      (key_hash u32)
+      (node_type u8))
+    (ret i64)
+    (effects read_mem write_mem)
+    (requires
+      (and (gte (var used_size) (i64 96))
+      (and (lte (var used_size) (slice_len (var buf)))
+      (and (lte (var used_size) (i64 4294965000))
+      (and (gte (var root_ofs) (i64 0))
+      (and (lte (var root_ofs) (sub (var used_size) (i64 96)))
+      (and (gte (var node_ofs) (i64 0))
+      (and (lte (var node_ofs) (sub (var used_size) (i64 96)))
+      (and (gte (var count) (i64 0))
+      (and (lt (var count) (i64 7))
+      (and (gte (var slot_i) (i64 0))
+      (and (lte (var slot_i) (var count))
+      (and (lte (slice_len (var key)) (i64 32))
+           (lte (add (add (var used_size) (slice_len (var key))) (i64 99))
+                (slice_len (var buf))))))))))))))))
+    (body
+      (let key_len i64 (slice_len (var key)))
+      (let vstart i64 (add (add (var used_size) (var key_len)) (i64 2)))
+      (let npos i64 (add (var vstart) (i64 1)))
+      (let new_used i64 (add (var npos) (i64 96)))
+
+      (let tag_b u8 (cast u8 (<< (cast u32 (add (var key_len) (i64 1))) (u32 2))))
+      (slice_set buf (var used_size) (var tag_b))
+      (if (and (gt (var key_len) (i64 0)) (lte (var key_len) (i64 32)))
+        (then (slice_copy (var buf) (add (var used_size) (i64 1)) (var key) (i64 0) (var key_len))))
+      (slice_set buf (add (add (var used_size) (i64 1)) (var key_len)) (cast u8 (u32 0)))
+
+      (slice_set buf (var vstart) (var node_type))
+      (slice_store_u64_le buf (var npos) (cast u64 (call "nw::fn:pack_gen_type" (u32 1) (cast u32 (var node_type)))))
+      (slice_store_u64_le buf (add (var npos) (i64 8)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 16)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 24)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 32)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 40)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 48)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 56)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 64)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 72)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 80)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 88)) (u64 0))
+
+      (let slot_bytes i64 (mul (var slot_i) (i64 4)))
+      (let shift_bytes i64 (mul (sub (var count) (var slot_i)) (i64 4)))
+      (if (and (gt (var shift_bytes) (i64 0)) (lte (var shift_bytes) (i64 28)))
+        (then
+          (slice_copy (var buf) (add (add (var node_ofs) (i64 8)) (var slot_bytes))
+                      (var buf) (add (add (var node_ofs) (i64 4)) (var slot_bytes))
+                      (var shift_bytes))
+          (slice_copy (var buf) (add (add (var node_ofs) (i64 40)) (var slot_bytes))
+                      (var buf) (add (add (var node_ofs) (i64 36)) (var slot_bytes))
+                      (var shift_bytes))))
+
+      (slice_store_u32_le buf (add (add (var node_ofs) (i64 4)) (var slot_bytes)) (var key_hash))
+      (slice_store_u32_le buf (add (add (var node_ofs) (i64 36)) (var slot_bytes)) (cast u32 (var used_size)))
+
+      (let new_sk u32 (| (& (var node_sk) (u32 4294967288)) (& (cast u32 (add (var count) (i64 1))) (u32 7))))
+      (slice_store_u32_le buf (add (var node_ofs) (i64 32)) (var new_sk))
+
+      (let r0_next u32 (call "nw::fn:pack_gen_type"
+                             (add (call "nl::fn:unpack_node_gen" (var r0_gt)) (u32 1))
+                             (call "nl::fn:unpack_node_type" (var r0_gt))))
+      (slice_store_u32_le buf (i64 0) (var r0_next))
+      (if (neq (var root_ofs) (i64 0))
+        (then
+          (let rt_next u32 (call "nw::fn:pack_gen_type"
+                                 (add (call "nl::fn:unpack_node_gen" (var rt_gt)) (u32 1))
+                                 (call "nl::fn:unpack_node_type" (var rt_gt))))
+          (slice_store_u32_le buf (var root_ofs) (var rt_next))))
+      (ret (var new_used))))
+
+  ; Fast-path Z3-verified nested Object/Array creation (Buffer::set_obj & Buffer::set_arr).
+  ; Returns new_used (> 0) with child node at (new_used - 96), or 0 (zero mutations) to fallback.
+  (fn "fn:morphe_set_node_fast"
+    (name "morphe_set_node_fast")
+    (export_c true)
+    (vis public)
+    (params
+      (buf (mut_slice u8))
+      (used_size i64)
+      (root_ofs i64)
+      (key (slice u8))
+      (key_hash u32)
+      (node_type u8))
+    (ret i64)
+    (effects read_mem write_mem)
+    (body
+      (let buf_len i64 (slice_len (var buf)))
+      (let key_len i64 (slice_len (var key)))
+      (let nt u32 (cast u32 (var node_type)))
+      (if (and (neq (var nt) (u32 6)) (neq (var nt) (u32 7)))
+        (then (ret (i64 0))))
+      (if (or (lt (var used_size) (i64 96))
+              (or (gt (var used_size) (var buf_len))
+                  (gt (var used_size) (i64 4294965000))))
+        (then (ret (i64 0))))
+      (let max_node_ofs i64 (sub (var used_size) (i64 96)))
+      (if (or (lt (var root_ofs) (i64 0))
+              (or (gt (var root_ofs) (var max_node_ofs))
+                  (gt (var key_len) (i64 32))))
+        (then (ret (i64 0))))
+      (if (gt (add (add (var used_size) (var key_len)) (i64 99)) (var buf_len))
+        (then (ret (i64 0))))
+
+      (let r0_gt u32 (slice_load_u32_le (var buf) (i64 0)))
+      (let rt_gt u32 (slice_load_u32_le (var buf) (var root_ofs)))
+      (if (neq (call "nl::fn:unpack_node_type" (var rt_gt)) (u32 6))
+        (then (ret (i64 0))))
+
+      (let node_ofs i64 (var root_ofs))
+      (let depth i32 (i32 0))
+      (while (lt (var depth) (i32 12))
+        (invariant
+          (and (gte (var depth) (i32 0))
+          (and (lte (var depth) (i32 12))
+          (and (gte (var node_ofs) (i64 0))
+               (lte (var node_ofs) (var max_node_ofs))))))
+        (decreases (sub (i32 12) (var depth)))
+        (body
+          (let node_sk u32 (slice_load_u32_le (var buf) (add (var node_ofs) (i64 32))))
+          (let count i64 (cast i64 (& (var node_sk) (u32 7))))
+          (if (gte (var count) (i64 7))
+            (then (ret (i64 0))))
+
+          (let i i64 (call "fn:find_slot_u32_fast" (var buf) (var node_ofs) (var count) (var key_hash)))
+
+          (if (lt (var i) (var count))
+            (then
+              (if (eq (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 4)) (mul (var i) (i64 4))))
+                      (var key_hash))
+                (then (ret (i64 0))))))
+
+          (let c0 u32 (slice_load_u32_le (var buf) (add (var node_ofs) (i64 64))))
+          (let descended i64 (i64 0))
+          (if (neq (var c0) (u32 0))
+            (then
+              (let next_u32 u32 (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 64)) (mul (var i) (i64 4)))))
+              (if (neq (var next_u32) (u32 0))
+                (then
+                  (let next_ofs i64 (cast i64 (var next_u32)))
+                  (if (or (gt (var next_ofs) (var max_node_ofs)) (gte (var depth) (i32 11)))
+                    (then (ret (i64 0))))
+                  (set node_ofs (var next_ofs))
+                  (set depth (add (var depth) (i32 1)))
+                  (set descended (i64 1))))))
+
+          (if (eq (var descended) (i64 0))
+            (then
+              (ret (call "fn:commit_node_leaf_fast"
+                         (var buf) (var used_size) (var root_ofs) (var node_ofs)
+                         (var node_sk) (var count) (var i) (var r0_gt) (var rt_gt)
+                         (var key) (var key_hash) (var node_type)))))))
+      (ret (i64 0))))
+
+  ; Private leaf-commit helper for arr_append_obj / arr_append_arr.
+  (fn "fn:commit_arr_append_node_fast"
+    (name "commit_arr_append_node_fast")
+    (export_c false)
+    (vis private)
+    (params
+      (buf (mut_slice u8))
+      (used_size i64)
+      (root_ofs i64)
+      (root_sk u32)
+      (node_ofs i64)
+      (node_sk u32)
+      (count i64)
+      (idx u32)
+      (r0_gt u32)
+      (rt_gt u32)
+      (node_type u8))
+    (ret i64)
+    (effects read_mem write_mem)
+    (requires
+      (and (gte (var used_size) (i64 96))
+      (and (lte (var used_size) (slice_len (var buf)))
+      (and (lte (var used_size) (i64 4294965000))
+      (and (gte (var root_ofs) (i64 0))
+      (and (lte (var root_ofs) (sub (var used_size) (i64 96)))
+      (and (gte (var node_ofs) (i64 0))
+      (and (lte (var node_ofs) (sub (var used_size) (i64 96)))
+      (and (gte (var count) (i64 0))
+      (and (lt (var count) (i64 7))
+           (lte (add (var used_size) (i64 97)) (slice_len (var buf)))))))))))))
+    (body
+      (let npos i64 (add (var used_size) (i64 1)))
+      (let new_used i64 (add (var npos) (i64 96)))
+
+      (slice_set buf (var used_size) (var node_type))
+      (slice_store_u64_le buf (var npos) (cast u64 (call "nw::fn:pack_gen_type" (u32 1) (cast u32 (var node_type)))))
+      (slice_store_u64_le buf (add (var npos) (i64 8)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 16)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 24)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 32)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 40)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 48)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 56)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 64)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 72)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 80)) (u64 0))
+      (slice_store_u64_le buf (add (var npos) (i64 88)) (u64 0))
+
+      (let slot_bytes i64 (mul (var count) (i64 4)))
+      (slice_store_u32_le buf (add (add (var node_ofs) (i64 4)) (var slot_bytes)) (var idx))
+      (slice_store_u32_le buf (add (add (var node_ofs) (i64 36)) (var slot_bytes)) (cast u32 (var used_size)))
+
+      (let next_idx u32 (add (var idx) (u32 1)))
+      (if (eq (var node_ofs) (var root_ofs))
+        (then
+          (let comb_sk u32 (| (<< (var next_idx) (u32 6))
+                              (| (& (var node_sk) (u32 56))
+                                 (& (cast u32 (add (var count) (i64 1))) (u32 7)))))
+          (slice_store_u32_le buf (add (var root_ofs) (i64 32)) (var comb_sk)))
+        (else
+          (let new_node_sk u32 (| (& (var node_sk) (u32 4294967288))
+                                  (& (cast u32 (add (var count) (i64 1))) (u32 7))))
+          (slice_store_u32_le buf (add (var node_ofs) (i64 32)) (var new_node_sk))
+          (let new_root_sk u32 (| (<< (var next_idx) (u32 6)) (& (var root_sk) (u32 63))))
+          (slice_store_u32_le buf (add (var root_ofs) (i64 32)) (var new_root_sk))))
+
+      (let r0_next u32 (call "nw::fn:pack_gen_type"
+                             (add (call "nl::fn:unpack_node_gen" (var r0_gt)) (u32 1))
+                             (call "nl::fn:unpack_node_type" (var r0_gt))))
+      (slice_store_u32_le buf (i64 0) (var r0_next))
+      (if (neq (var root_ofs) (i64 0))
+        (then
+          (let rt_next u32 (call "nw::fn:pack_gen_type"
+                                 (add (call "nl::fn:unpack_node_gen" (var rt_gt)) (u32 1))
+                                 (call "nl::fn:unpack_node_type" (var rt_gt))))
+          (slice_store_u32_le buf (var root_ofs) (var rt_next))))
+      (ret (var new_used))))
+
+  ; Fast-path Z3-verified rightmost-descent array append of nested Object/Array node.
+  ; Returns new_used (> 0) with child node at (new_used - 96), or 0 (zero mutations) to fallback.
+  (fn "fn:morphe_arr_append_node_fast"
+    (name "morphe_arr_append_node_fast")
+    (export_c true)
+    (vis public)
+    (params
+      (buf (mut_slice u8))
+      (used_size i64)
+      (root_ofs i64)
+      (node_type u8))
+    (ret i64)
+    (effects read_mem write_mem)
+    (body
+      (let buf_len i64 (slice_len (var buf)))
+      (let nt u32 (cast u32 (var node_type)))
+      (if (and (neq (var nt) (u32 6)) (neq (var nt) (u32 7)))
+        (then (ret (i64 0))))
+      (if (or (lt (var used_size) (i64 96))
+              (or (gt (var used_size) (var buf_len))
+                  (gt (var used_size) (i64 4294965000))))
+        (then (ret (i64 0))))
+      (let max_node_ofs i64 (sub (var used_size) (i64 96)))
+      (if (or (lt (var root_ofs) (i64 0))
+              (or (gt (var root_ofs) (var max_node_ofs))
+                  (gt (add (var used_size) (i64 97)) (var buf_len))))
+        (then (ret (i64 0))))
+
+      (let r0_gt u32 (slice_load_u32_le (var buf) (i64 0)))
+      (let rt_gt u32 (slice_load_u32_le (var buf) (var root_ofs)))
+      (if (neq (call "nl::fn:unpack_node_type" (var rt_gt)) (u32 7))
+        (then (ret (i64 0))))
+
+      (let root_sk u32 (slice_load_u32_le (var buf) (add (var root_ofs) (i64 32))))
+      (let idx u32 (call "nl::fn:unpack_node_size" (var root_sk)))
+      (if (gte (var idx) (u32 67108863))
+        (then (ret (i64 0))))
+
+      (let node_ofs i64 (var root_ofs))
+      (let depth i32 (i32 0))
+      (while (lt (var depth) (i32 12))
+        (invariant
+          (and (gte (var depth) (i32 0))
+          (and (lte (var depth) (i32 12))
+          (and (gte (var node_ofs) (i64 0))
+               (lte (var node_ofs) (var max_node_ofs))))))
+        (decreases (sub (i32 12) (var depth)))
+        (body
+          (let node_sk u32 (slice_load_u32_le (var buf) (add (var node_ofs) (i64 32))))
+          (let count i64 (cast i64 (& (var node_sk) (u32 7))))
+          (if (gte (var count) (i64 7))
+            (then (ret (i64 0))))
+          (if (gt (var count) (i64 0))
+            (then
+              (let last_h u32 (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 4)) (mul (sub (var count) (i64 1)) (i64 4)))))
+              (if (gte (var last_h) (var idx))
+                (then (ret (i64 0))))))
+
+          (let c0 u32 (slice_load_u32_le (var buf) (add (var node_ofs) (i64 64))))
+          (let descended i64 (i64 0))
+          (if (neq (var c0) (u32 0))
+            (then
+              (let next_u32 u32 (slice_load_u32_le (var buf) (add (add (var node_ofs) (i64 64)) (mul (var count) (i64 4)))))
+              (if (neq (var next_u32) (u32 0))
+                (then
+                  (let next_ofs i64 (cast i64 (var next_u32)))
+                  (if (or (gt (var next_ofs) (var max_node_ofs)) (gte (var depth) (i32 11)))
+                    (then (ret (i64 0))))
+                  (set node_ofs (var next_ofs))
+                  (set depth (add (var depth) (i32 1)))
+                  (set descended (i64 1))))))
+
+          (if (eq (var descended) (i64 0))
+            (then
+              (ret (call "fn:commit_arr_append_node_fast"
+                         (var buf) (var used_size) (var root_ofs) (var root_sk)
+                         (var node_ofs) (var node_sk) (var count) (var idx)
+                         (var r0_gt) (var rt_gt) (var node_type)))))))
+      (ret (i64 0))))
 )

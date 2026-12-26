@@ -421,6 +421,65 @@ inline int64_t set_str_fast_by_name(uint8_t* base,
         make_slice(val));
 }
 
+inline int64_t set_bytes_fast(uint8_t* base,
+                              size_t cap,
+                              size_t used_size,
+                              size_t root_ofs,
+                              std::string_view key,
+                              uint32_t key_hash,
+                              std::span<const std::byte> val) noexcept {
+    if (base == nullptr || cap > kMaxSliceLen || used_size > kMaxSliceLen ||
+        root_ofs > kMaxSliceLen || key.size() > 32u || val.size() > kMaxSliceLen ||
+        (key.data() == nullptr && !key.empty()) ||
+        (val.data() == nullptr && !val.empty())) [[unlikely]] {
+        return 0;
+    }
+    return ::morphe_set_bytes_fast(
+        make_mut_slice(base, cap),
+        static_cast<int64_t>(used_size),
+        static_cast<int64_t>(root_ofs),
+        make_slice(key),
+        key_hash,
+        make_slice(val));
+}
+
+inline int64_t set_node_fast(uint8_t* base,
+                             size_t cap,
+                             size_t used_size,
+                             size_t root_ofs,
+                             std::string_view key,
+                             uint32_t key_hash,
+                             uint8_t node_type) noexcept {
+    if (base == nullptr || cap > kMaxSliceLen || used_size > kMaxSliceLen ||
+        root_ofs > kMaxSliceLen || key.size() > 32u ||
+        (key.data() == nullptr && !key.empty())) [[unlikely]] {
+        return 0;
+    }
+    return ::morphe_set_node_fast(
+        make_mut_slice(base, cap),
+        static_cast<int64_t>(used_size),
+        static_cast<int64_t>(root_ofs),
+        make_slice(key),
+        key_hash,
+        node_type);
+}
+
+inline int64_t arr_append_node_fast(uint8_t* base,
+                                    size_t cap,
+                                    size_t used_size,
+                                    size_t root_ofs,
+                                    uint8_t node_type) noexcept {
+    if (base == nullptr || cap > kMaxSliceLen || used_size > kMaxSliceLen ||
+        root_ofs > kMaxSliceLen) [[unlikely]] {
+        return 0;
+    }
+    return ::morphe_arr_append_node_fast(
+        make_mut_slice(base, cap),
+        static_cast<int64_t>(used_size),
+        static_cast<int64_t>(root_ofs),
+        node_type);
+}
+
 inline std::optional<uint64_t> read_f64_bits(const uint8_t* base,
                                              size_t bound,
                                              size_t val_ofs) noexcept {

@@ -1181,6 +1181,19 @@ void Buffer::set_bool(size_t ofs, const HashedKey& key, bool value) {
 }
 void Buffer::set_bytes(size_t ofs, const HashedKey& key,
                        std::span<const std::byte> value) {
+#ifdef LITE3CPP_USE_TELOS
+  if (m_ext_data == nullptr &&
+      (key.key.empty() || !ptr_in_vector(m_data, key.key.data(), key.key.size())) &&
+      (value.empty() || !ptr_in_vector(m_data, value.data(), value.size()))) [[likely]] {
+    ScopedMetric sm("set");
+    const int64_t next_used = telos_shim::set_bytes_fast(
+        m_data.data(), m_data.size(), m_used_size, ofs, key.key, key.hash, value);
+    if (next_used > 0) [[likely]] {
+      m_used_size = static_cast<size_t>(next_used);
+      return;
+    }
+  }
+#endif
   set_impl(ofs, key, value.size(), value.data(), pack_set_flags(Type::Bytes));
 }
 std::span<std::byte> Buffer::set_bytes_uninitialized(size_t ofs, const HashedKey& key,
@@ -1300,6 +1313,17 @@ std::string_view Buffer::get_str(size_t ofs, const HashedKey& key) const {
 
 size_t Buffer::set_obj(size_t ofs, const HashedKey& key) {
 #ifdef LITE3CPP_USE_TELOS
+  if (m_ext_data == nullptr &&
+      (key.key.empty() || !ptr_in_vector(m_data, key.key.data(), key.key.size()))) [[likely]] {
+    ScopedMetric sm("set");
+    const int64_t next_used = telos_shim::set_node_fast(
+        m_data.data(), m_data.size(), m_used_size, ofs, key.key, key.hash,
+        static_cast<uint8_t>(Type::Object));
+    if (next_used > 0) [[likely]] {
+      m_used_size = static_cast<size_t>(next_used);
+      return static_cast<size_t>(next_used) - config::node_size;
+    }
+  }
   size_t o = set_impl(ofs, key, config::node_size, nullptr, pack_set_flags(Type::Object));
   return o + 1;
 #else
@@ -1315,6 +1339,17 @@ size_t Buffer::set_obj(size_t ofs, const HashedKey& key) {
 }
 size_t Buffer::set_arr(size_t ofs, const HashedKey& key) {
 #ifdef LITE3CPP_USE_TELOS
+  if (m_ext_data == nullptr &&
+      (key.key.empty() || !ptr_in_vector(m_data, key.key.data(), key.key.size()))) [[likely]] {
+    ScopedMetric sm("set");
+    const int64_t next_used = telos_shim::set_node_fast(
+        m_data.data(), m_data.size(), m_used_size, ofs, key.key, key.hash,
+        static_cast<uint8_t>(Type::Array));
+    if (next_used > 0) [[likely]] {
+      m_used_size = static_cast<size_t>(next_used);
+      return static_cast<size_t>(next_used) - config::node_size;
+    }
+  }
   size_t o = set_impl(ofs, key, config::node_size, nullptr, pack_set_flags(Type::Array));
   return o + 1;
 #else
@@ -1961,6 +1996,18 @@ std::span<std::byte> Buffer::arr_append_bytes_uninitialized(size_t ofs,
           len};
 }
 size_t Buffer::arr_append_obj(size_t ofs) {
+#ifdef LITE3CPP_USE_TELOS
+  if (m_ext_data == nullptr) [[likely]] {
+    ScopedMetric sm("set");
+    const int64_t next_used = telos_shim::arr_append_node_fast(
+        m_data.data(), m_data.size(), m_used_size, ofs,
+        static_cast<uint8_t>(Type::Object));
+    if (next_used > 0) [[likely]] {
+      m_used_size = static_cast<size_t>(next_used);
+      return static_cast<size_t>(next_used) - config::node_size;
+    }
+  }
+#endif
   if (m_used_size < config::node_size || ofs > m_used_size - config::node_size) {
     throw exception("Invalid offset");
   }
@@ -1992,6 +2039,18 @@ size_t Buffer::arr_append_obj(size_t ofs) {
   return pos;
 }
 size_t Buffer::arr_append_arr(size_t ofs) {
+#ifdef LITE3CPP_USE_TELOS
+  if (m_ext_data == nullptr) [[likely]] {
+    ScopedMetric sm("set");
+    const int64_t next_used = telos_shim::arr_append_node_fast(
+        m_data.data(), m_data.size(), m_used_size, ofs,
+        static_cast<uint8_t>(Type::Array));
+    if (next_used > 0) [[likely]] {
+      m_used_size = static_cast<size_t>(next_used);
+      return static_cast<size_t>(next_used) - config::node_size;
+    }
+  }
+#endif
   if (m_used_size < config::node_size || ofs > m_used_size - config::node_size) {
     throw exception("Invalid offset");
   }
