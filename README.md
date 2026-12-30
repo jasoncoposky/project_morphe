@@ -1,5 +1,8 @@
+<p align="center">
+  <img src="assets/project_morphe_banner.jpeg" alt="Project Morphe Banner" width="100%" />
+</p>
+
 # Project Morphe
-![Morphe logo](assets/lite3_cpp_logo.jpg)
 
 A **Telos-verified, zero-copy mutable B-tree binary serialization library** and C++20 API (evolved from the [lite3.io](https://lite3.io/) format).
 
