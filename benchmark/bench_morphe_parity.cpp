@@ -45,11 +45,7 @@ BenchResult run_bench(const std::string& name, int warmup_rounds, int timed_roun
 } // namespace
 
 int main() {
-#ifdef LITE3CPP_USE_TELOS
     const char* mode = "TELOS";
-#else
-    const char* mode = "CPP";
-#endif
     constexpr int kKeys = 10000;
     std::vector<std::string> keys;
     std::vector<std::string> vals;

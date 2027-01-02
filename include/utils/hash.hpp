@@ -7,9 +7,9 @@
 #include <type_traits>
 
 namespace lite3cpp {
-namespace legacy {
+namespace detail {
 
-constexpr uint32_t djb2_hash(std::string_view key) noexcept {
+constexpr uint32_t djb2_hash_constexpr(std::string_view key) noexcept {
   uint32_t hash = 5381;
   for (char c : key) {
     hash = ((hash << 5) + hash) +
@@ -17,10 +17,6 @@ constexpr uint32_t djb2_hash(std::string_view key) noexcept {
   }
   return hash;
 }
-
-} // namespace legacy
-
-namespace detail {
 
 uint32_t djb2_hash_runtime(std::string_view key) noexcept;
 
@@ -32,7 +28,7 @@ constexpr uint32_t djb2_hash(std::string_view key) noexcept {
   if (!std::is_constant_evaluated()) {
     return detail::djb2_hash_runtime(key);
   }
-  return legacy::djb2_hash(key);
+  return detail::djb2_hash_constexpr(key);
 }
 
 } // namespace utils

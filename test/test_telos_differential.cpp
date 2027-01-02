@@ -4,7 +4,7 @@
 #include "buffer_view.hpp"
 #include "exception.hpp"
 #include "json.hpp"
-#include "lite3_legacy_oracle.hpp"
+#include "legacy_oracle.hpp"
 #include "morphe_telos_shim.hpp"
 #include "node.hpp"
 #include "packed_node_layout.hpp"

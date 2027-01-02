@@ -11,9 +11,7 @@
 #include "config.hpp"
 #include "node.hpp"
 #include "utils/hash.hpp"
-#ifdef LITE3CPP_USE_TELOS
 #include "morphe_telos.h"
-#endif
 
 namespace lite3cpp {
 
@@ -72,7 +70,6 @@ private:
   int m_batch_status = 1;
   value_type m_current_value{};
 
-  void find_first() noexcept;
   void find_next() noexcept;
 };
 
@@ -119,7 +116,6 @@ public:
 
   std::optional<bool> try_get_bool(size_t ofs,
                                    const HashedKey &key) const noexcept;
-#ifdef LITE3CPP_USE_TELOS
   std::optional<int64_t> try_get_i64(size_t ofs,
                                      const HashedKey &key) const noexcept {
     if (m_data == nullptr || m_size < config::node_size ||
@@ -153,12 +149,6 @@ public:
       return std::nullopt;
     return r.payload.ok;
   }
-#else
-  std::optional<int64_t> try_get_i64(size_t ofs,
-                                     const HashedKey &key) const noexcept;
-  std::optional<int64_t> try_get_i64_sv(size_t ofs,
-                                        std::string_view key) const noexcept;
-#endif
   template <typename S>
     requires(!std::is_same_v<std::remove_cvref_t<S>, HashedKey> &&
              std::is_convertible_v<const S &, std::string_view>)
@@ -171,7 +161,6 @@ public:
   }
   std::optional<double> try_get_f64(size_t ofs,
                                     const HashedKey &key) const noexcept;
-#ifdef LITE3CPP_USE_TELOS
   std::optional<std::string_view>
   try_get_str(size_t ofs, const HashedKey &key) const noexcept {
     if (m_data == nullptr || m_size < config::node_size ||
@@ -209,12 +198,6 @@ public:
         reinterpret_cast<const char *>(m_data + r.payload.ok.ofs),
         static_cast<size_t>(r.payload.ok.len));
   }
-#else
-  std::optional<std::string_view>
-  try_get_str(size_t ofs, const HashedKey &key) const noexcept;
-  std::optional<std::string_view>
-  try_get_str_sv(size_t ofs, std::string_view key) const noexcept;
-#endif
   template <typename S>
     requires(!std::is_same_v<std::remove_cvref_t<S>, HashedKey> &&
              std::is_convertible_v<const S &, std::string_view>)

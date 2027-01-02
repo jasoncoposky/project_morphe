@@ -67,7 +67,6 @@ namespace lite3cpp {
         value_type m_current_value{};
 
         bool is_modified() const noexcept;
-        void find_first();
         void find_next();
     };
 

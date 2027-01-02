@@ -223,9 +223,6 @@ private:
   size_t set_impl(size_t ofs, const HashedKey &hk, size_t val_len,
                   const void *val_ptr, uint32_t type_flags);
 
-  // Splits a full child node
-  void split_child(size_t parent_ofs, int index, size_t child_ofs);
-
   // Initializer helper
   void init_structure(Type type);
 

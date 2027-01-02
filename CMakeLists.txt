@@ -25,12 +25,25 @@ if(DEFINED LITE3CPP_DISABLE_OBSERVABILITY AND NOT LITE3CPP_DISABLE_OBSERVABILITY
     set(MORPHE_DISABLE_OBSERVABILITY OFF)
 endif()
 
-set(_morphe_default_use_telos "ON")
+set(MORPHE_USE_TELOS "ON" CACHE STRING "Z3-verified Telos static core (mandatory on main; OFF fails closed)")
+set_property(CACHE MORPHE_USE_TELOS PROPERTY STRINGS ON)
+
+# Fail closed unless the mandatory Telos core is enabled (reject OFF, AUTO, and invalid values)
 if(DEFINED LITE3CPP_USE_TELOS AND NOT "${LITE3CPP_USE_TELOS}" STREQUAL "")
-    set(_morphe_default_use_telos "${LITE3CPP_USE_TELOS}")
+    string(TOUPPER "${LITE3CPP_USE_TELOS}" _lite3cpp_telos_mode)
+    if(NOT (_lite3cpp_telos_mode STREQUAL "ON" OR _lite3cpp_telos_mode STREQUAL "TRUE" OR _lite3cpp_telos_mode STREQUAL "1" OR _lite3cpp_telos_mode STREQUAL "YES"))
+        message(FATAL_ERROR
+            "LITE3CPP_USE_TELOS='${LITE3CPP_USE_TELOS}' is not supported on main: the Z3-verified Telos core is mandatory (expected ON). "
+            "Check out the 'legacy-cpp' branch if you require the historical pure C++20 fallback.")
+    endif()
 endif()
-set(MORPHE_USE_TELOS "${_morphe_default_use_telos}" CACHE STRING "Link Z3-verified Telos static core (ON|AUTO|OFF)")
-set_property(CACHE MORPHE_USE_TELOS PROPERTY STRINGS ON AUTO OFF)
+
+string(TOUPPER "${MORPHE_USE_TELOS}" _morphe_mode)
+if(NOT (_morphe_mode STREQUAL "ON" OR _morphe_mode STREQUAL "TRUE" OR _morphe_mode STREQUAL "1" OR _morphe_mode STREQUAL "YES"))
+    message(FATAL_ERROR
+        "MORPHE_USE_TELOS='${MORPHE_USE_TELOS}' is not supported on main: the Z3-verified Telos core is mandatory (expected ON). "
+        "Check out the 'legacy-cpp' branch if you require the historical pure C++20 fallback.")
+endif()
 
 # Resolve yyjson (local sibling checkout or FetchContent fallback)
 set(_morphe_default_yyjson_dir "")
@@ -97,80 +110,64 @@ if(MORPHE_DISABLE_OBSERVABILITY)
     target_compile_definitions(morphe PUBLIC LITE3CPP_DISABLE_OBSERVABILITY)
 endif()
 
-# Resolve Z3-verified Telos 1.0.0 workspace core (9 modules)
-string(TOUPPER "${MORPHE_USE_TELOS}" _morphe_mode)
-set(_morphe_enable_telos FALSE)
+# Resolve mandatory Z3-verified Telos workspace core (9 modules)
 set(_morphe_telos_integration "")
-
-if(_morphe_mode STREQUAL "OFF" OR _morphe_mode STREQUAL "FALSE" OR _morphe_mode STREQUAL "0" OR _morphe_mode STREQUAL "NO")
-    set(_morphe_enable_telos FALSE)
-elseif(_morphe_mode STREQUAL "ON" OR _morphe_mode STREQUAL "TRUE" OR _morphe_mode STREQUAL "1" OR _morphe_mode STREQUAL "YES" OR _morphe_mode STREQUAL "AUTO")
-    if(DEFINED ENV{TELOS_ROOT} AND NOT "$ENV{TELOS_ROOT}" STREQUAL "")
-        set(_default_telos_root "$ENV{TELOS_ROOT}")
-    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../project_telos/cmake/TelosMacros.cmake")
-        set(_default_telos_root "${CMAKE_CURRENT_SOURCE_DIR}/../project_telos")
-    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../project_telos/cmake/TelosMacros.cmake")
-        set(_default_telos_root "${CMAKE_CURRENT_SOURCE_DIR}/../../project_telos")
-    else()
-        set(_default_telos_root "")
-    endif()
-    set(TELOS_ROOT "${_default_telos_root}" CACHE PATH
-        "Optional path to project_telos repository containing cmake/TelosMacros.cmake")
-
-    set(_morphe_macros "${TELOS_ROOT}/cmake/TelosMacros.cmake")
-    set(_morphe_bin_found FALSE)
-    if(DEFINED TELOS_BIN AND EXISTS "${TELOS_BIN}" AND NOT IS_DIRECTORY "${TELOS_BIN}")
-        set(_morphe_bin_found TRUE)
-    elseif(NOT "${TELOS_ROOT}" STREQUAL "" AND EXISTS "${TELOS_ROOT}/build/telos" AND NOT IS_DIRECTORY "${TELOS_ROOT}/build/telos")
-        set(_morphe_bin_found TRUE)
-    else()
-        find_program(_morphe_in_path NAMES telos HINTS "$ENV{HOME}/.local/bin")
-        if(_morphe_in_path)
-            set(_morphe_bin_found TRUE)
-        endif()
-        unset(_morphe_in_path CACHE)
-    endif()
-
-    if(NOT "${TELOS_ROOT}" STREQUAL "" AND EXISTS "${_morphe_macros}" AND _morphe_bin_found)
-        set(_morphe_enable_telos TRUE)
-        set(_morphe_telos_integration "MACROS")
-        message(STATUS "morphe: enabling Z3-verified Telos core via TelosMacros (${TELOS_ROOT})")
-    else()
-        find_package(Telos QUIET HINTS "$ENV{HOME}/.local/lib/cmake/Telos" "/usr/local/lib/cmake/Telos")
-        if(Telos_FOUND)
-            set(_morphe_enable_telos TRUE)
-            set(_morphe_telos_integration "PACKAGE")
-            message(STATUS "morphe: enabling Z3-verified Telos core via installed Telos package (${TELOS_EXECUTABLE})")
-        elseif(_morphe_mode STREQUAL "AUTO")
-            set(_morphe_enable_telos FALSE)
-            message(STATUS "morphe: MORPHE_USE_TELOS=AUTO could not find Telos toolchain; using C++20 fallback")
-        else()
-            message(FATAL_ERROR
-                "MORPHE_USE_TELOS=ON requires the Telos toolchain (TelosConfig.cmake or TELOS_ROOT/cmake/TelosMacros.cmake + telos binary). "
-                "Install Telos, set -DTELOS_ROOT=<path_to_project_telos>, or build the C++ fallback with -DMORPHE_USE_TELOS=OFF.")
-        endif()
-    endif()
+if(DEFINED ENV{TELOS_ROOT} AND NOT "$ENV{TELOS_ROOT}" STREQUAL "")
+    set(_default_telos_root "$ENV{TELOS_ROOT}")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../project_telos/cmake/TelosMacros.cmake")
+    set(_default_telos_root "${CMAKE_CURRENT_SOURCE_DIR}/../project_telos")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../project_telos/cmake/TelosMacros.cmake")
+    set(_default_telos_root "${CMAKE_CURRENT_SOURCE_DIR}/../../project_telos")
 else()
-    message(FATAL_ERROR "Invalid MORPHE_USE_TELOS='${MORPHE_USE_TELOS}'; expected ON, AUTO, or OFF.")
+    set(_default_telos_root "")
+endif()
+set(TELOS_ROOT "${_default_telos_root}" CACHE PATH
+    "Path to project_telos repository containing cmake/TelosMacros.cmake")
+
+set(_morphe_macros "${TELOS_ROOT}/cmake/TelosMacros.cmake")
+set(_morphe_bin_found FALSE)
+if(DEFINED TELOS_BIN AND EXISTS "${TELOS_BIN}" AND NOT IS_DIRECTORY "${TELOS_BIN}")
+    set(_morphe_bin_found TRUE)
+elseif(NOT "${TELOS_ROOT}" STREQUAL "" AND EXISTS "${TELOS_ROOT}/build/telos" AND NOT IS_DIRECTORY "${TELOS_ROOT}/build/telos")
+    set(_morphe_bin_found TRUE)
+else()
+    find_program(_morphe_in_path NAMES telos HINTS "$ENV{HOME}/.local/bin")
+    if(_morphe_in_path)
+        set(_morphe_bin_found TRUE)
+    endif()
+    unset(_morphe_in_path CACHE)
 endif()
 
-if(_morphe_enable_telos)
-    if(_morphe_telos_integration STREQUAL "MACROS")
-        include("${_morphe_macros}")
-        telos_add_library(morphe_telos
-            WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}/telos"
-            OPT O3
-            LTO
-        )
+if(NOT "${TELOS_ROOT}" STREQUAL "" AND EXISTS "${_morphe_macros}" AND _morphe_bin_found)
+    set(_morphe_telos_integration "MACROS")
+    message(STATUS "morphe: enabling mandatory Z3-verified Telos core via TelosMacros (${TELOS_ROOT})")
+else()
+    find_package(Telos QUIET HINTS "$ENV{HOME}/.local/lib/cmake/Telos" "/usr/local/lib/cmake/Telos")
+    if(Telos_FOUND)
+        set(_morphe_telos_integration "PACKAGE")
+        message(STATUS "morphe: enabling mandatory Z3-verified Telos core via installed Telos package (${TELOS_EXECUTABLE})")
     else()
-        telos_add_workspace_library(morphe_telos
-            WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}/telos"
-            OPT_LEVEL 3
-        )
+        message(FATAL_ERROR
+            "project_morphe on main requires the Telos toolchain (TelosConfig.cmake or TELOS_ROOT/cmake/TelosMacros.cmake + telos binary). "
+            "Install Telos, set -DTELOS_ROOT=<path_to_project_telos>, or check out the 'legacy-cpp' branch for the pure C++20 fallback.")
     endif()
-    target_link_libraries(morphe PUBLIC morphe_telos)
-    target_compile_definitions(morphe PUBLIC LITE3CPP_USE_TELOS=1)
 endif()
+
+if(_morphe_telos_integration STREQUAL "MACROS")
+    include("${_morphe_macros}")
+    telos_add_library(morphe_telos
+        WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}/telos"
+        OPT O3
+        LTO
+    )
+else()
+    telos_add_workspace_library(morphe_telos
+        WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}/telos"
+        OPT_LEVEL 3
+    )
+endif()
+target_link_libraries(morphe PUBLIC morphe_telos)
+target_compile_definitions(morphe PUBLIC LITE3CPP_USE_TELOS=1 MORPHE_USE_TELOS=1)
 
 if(NOT MSVC)
     target_compile_options(morphe PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra>)
@@ -191,6 +188,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR MORPHE_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(gtest)
 
+    add_library(morphe_test_legacy_oracle STATIC
+        test/legacy_oracle.cpp
+    )
+    target_include_directories(morphe_test_legacy_oracle PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/test
+    )
+    target_link_libraries(morphe_test_legacy_oracle PUBLIC morphe)
+
     add_executable(morphe_test
         test/test_buffer_operations.cpp
         test/test_json.cpp
@@ -198,20 +203,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR MORPHE_BUILD_TESTS)
         test/test_modern_api.cpp
         test/test_telos_wave1_parity.cpp
     )
-    target_link_libraries(morphe_test PRIVATE morphe gtest_main)
-    if(_morphe_enable_telos)
-        target_compile_definitions(morphe_test PRIVATE LITE3CPP_USE_TELOS=1)
-    endif()
+    target_link_libraries(morphe_test PRIVATE morphe morphe_test_legacy_oracle gtest_main)
     add_test(NAME morphe_test COMMAND morphe_test)
 
-    if(_morphe_enable_telos)
-        add_executable(morphe_telos_differential_test
-            test/test_telos_differential.cpp
-        )
-        target_link_libraries(morphe_telos_differential_test PRIVATE morphe gtest_main)
-        target_compile_definitions(morphe_telos_differential_test PRIVATE LITE3CPP_USE_TELOS=1)
-        add_test(NAME morphe_telos_differential_test COMMAND morphe_telos_differential_test)
-    endif()
+    add_executable(morphe_telos_differential_test
+        test/test_telos_differential.cpp
+    )
+    target_link_libraries(morphe_telos_differential_test PRIVATE morphe morphe_test_legacy_oracle gtest_main)
+    add_test(NAME morphe_telos_differential_test COMMAND morphe_telos_differential_test)
 
     add_executable(morphe_observability_example examples/observability_example.cpp)
     target_link_libraries(morphe_observability_example PRIVATE morphe)
@@ -221,9 +220,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR MORPHE_BUILD_TESTS)
 
     add_executable(bench_morphe_parity benchmark/bench_morphe_parity.cpp)
     target_link_libraries(bench_morphe_parity PRIVATE morphe)
-    if(_morphe_enable_telos)
-        target_compile_definitions(bench_morphe_parity PRIVATE LITE3CPP_USE_TELOS=1)
-    endif()
     if(NOT MSVC)
         target_compile_options(bench_morphe_parity PRIVATE -O3 -march=native)
     endif()

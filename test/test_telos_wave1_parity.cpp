@@ -1,12 +1,11 @@
 #include <gtest/gtest.h>
 
+#include "legacy_oracle.hpp"
 #include "morphe/morphe.hpp"
 #include "packed_node_layout.hpp"
 #include "utils/hash.hpp"
 #include "utils/hex.hpp"
-#ifdef LITE3CPP_USE_TELOS
 #include "morphe_telos_shim.hpp"
-#endif
 
 #include <array>
 #include <cstddef>
@@ -23,7 +22,7 @@ namespace {
 using namespace lite3cpp;
 using namespace lite3cpp::literals;
 
-// Verify compile-time constexpr & consteval evaluation still works under both ON and OFF.
+// Verify compile-time constexpr & consteval evaluation matches the verified Telos runtime path.
 static_assert(utils::djb2_hash("") == 5381u);
 static_assert(utils::djb2_hash("\x80") == legacy::djb2_hash("\x80"));
 static_assert("objPath"_hk.hash == legacy::djb2_hash("objPath"));
@@ -73,11 +72,9 @@ TEST(TelosWave1ParityTest, Djb2HashRuntimeParityAndEdgeCases) {
     std::string long_key = all_bytes + all_bytes;
     EXPECT_EQ(utils::djb2_hash(long_key), legacy::djb2_hash(long_key));
 
-#ifdef LITE3CPP_USE_TELOS
     // Direct shim soundness guard: non-empty null pointer must not dereference.
     const std::string_view bad_null(nullptr, 5);
     EXPECT_EQ(telos_shim::djb2_hash(bad_null), 5381u);
-#endif
 }
 
 TEST(TelosWave1ParityTest, HexEncodeDecodeParityAndEdgeCases) {
@@ -157,7 +154,6 @@ TEST(TelosWave1ParityTest, HexEncodeDecodeParityAndEdgeCases) {
         EXPECT_THROW((void)legacy::hex_decode(ff_bad), std::runtime_error);
     }
 
-#ifdef LITE3CPP_USE_TELOS
     // Direct telos_shim error code & null/negative-length guard tests
     std::array<char, 4> enc_buf{};
     std::array<std::byte, 4> dec_buf{};
@@ -204,7 +200,6 @@ TEST(TelosWave1ParityTest, HexEncodeDecodeParityAndEdgeCases) {
     auto r_empty_dec = telos_shim::hex_decode(std::string_view(nullptr, 0), nullptr, 0);
     EXPECT_EQ(r_empty_dec.tag, 0);
     EXPECT_EQ(r_empty_dec.payload.ok, 0);
-#endif
 }
 
 TEST(TelosWave1ParityTest, KeyTagVarintBoundariesAndEdgeCases) {
@@ -302,7 +297,6 @@ TEST(TelosWave1ParityTest, KeyTagVarintBoundariesAndEdgeCases) {
         EXPECT_FALSE(legacy::decode_key_tag(nullptr, 0, 0, k, tb));
     }
 
-#ifdef LITE3CPP_USE_TELOS
     // Direct telos_shim::encode_key_tag boundary, overflow rejection & buffer guards
     std::array<uint8_t, 4> dst{};
 
@@ -351,7 +345,6 @@ TEST(TelosWave1ParityTest, KeyTagVarintBoundariesAndEdgeCases) {
     auto r_null_dst = telos_shim::encode_key_tag(nullptr, 4, 5u);
     EXPECT_NE(r_null_dst.tag, 0);
     EXPECT_EQ(r_null_dst.payload.err, -3);
-#endif
 }
 
 TEST(TelosWave1ParityTest, MorpheNamespaceAliasApi) {

@@ -1,5 +1,5 @@
-#ifndef LITE3CPP_LEGACY_ORACLE_HPP
-#define LITE3CPP_LEGACY_ORACLE_HPP
+#ifndef MORPHE_TEST_LEGACY_ORACLE_HPP
+#define MORPHE_TEST_LEGACY_ORACLE_HPP
 
 #include "buffer_view.hpp"
 
@@ -13,9 +13,69 @@
 
 namespace lite3cpp::legacy {
 
-// Pure legacy C++ B-tree lookup & value-decoding reference view.
-// Preserved side-by-side with Telos-backed BufferView for differential testing
-// and used directly when LITE3CPP_USE_TELOS=OFF.
+constexpr uint32_t djb2_hash(std::string_view key) noexcept {
+  uint32_t hash = 5381;
+  for (char c : key) {
+    hash = ((hash << 5) + hash) +
+           static_cast<uint32_t>(static_cast<int>(static_cast<signed char>(c)));
+  }
+  return hash;
+}
+
+std::vector<std::byte> hex_decode(std::string_view hex_string);
+std::string hex_encode(std::span<const std::byte> data);
+
+constexpr size_t key_tag_byte_count(size_t klen_with_null) noexcept {
+  if (klen_with_null < (1u << 6))
+    return 1;
+  if (klen_with_null < (1u << 14))
+    return 2;
+  if (klen_with_null < (1u << 22))
+    return 3;
+  return 4;
+}
+
+inline size_t encode_key_tag(uint8_t *dst, size_t key_len) noexcept {
+  const uint32_t klen = static_cast<uint32_t>(key_len + 1);
+  if (klen < (1u << 6)) [[likely]] {
+    dst[0] = static_cast<uint8_t>(klen << 2);
+    return 1;
+  }
+  const size_t tb = key_tag_byte_count(klen);
+  const uint32_t raw = (klen << 2) | static_cast<uint32_t>(tb - 1);
+  for (size_t b = 0; b < tb; ++b) {
+    dst[b] = static_cast<uint8_t>((raw >> (b * 8)) & 0xFFu);
+  }
+  return tb;
+}
+
+inline bool decode_key_tag(const uint8_t *base, size_t bound, size_t vo,
+                           uint32_t &klen_with_null,
+                           size_t &tag_bytes) noexcept {
+  if (base == nullptr || vo >= bound) [[unlikely]]
+    return false;
+  const uint8_t first = base[vo];
+  const size_t tb = static_cast<size_t>(first & 0x03u) + 1u;
+  uint32_t klen;
+  if (tb == 1) [[likely]] {
+    klen = static_cast<uint32_t>(first >> 2);
+  } else {
+    if (vo + tb > bound) [[unlikely]]
+      return false;
+    uint32_t raw = first;
+    for (size_t b = 1; b < tb; ++b) {
+      raw |= static_cast<uint32_t>(base[vo + b]) << (b * 8);
+    }
+    klen = raw >> 2;
+  }
+  if (klen == 0 || vo + tb + klen > bound) [[unlikely]]
+    return false;
+  klen_with_null = klen;
+  tag_bytes = tb;
+  return true;
+}
+
+// Pure legacy C++ B-tree lookup & value-decoding test-only reference oracle.
 class BufferViewLegacy {
 public:
   constexpr BufferViewLegacy() noexcept = default;
@@ -90,9 +150,7 @@ private:
   size_t m_size = 0;
 };
 
-// Pure legacy C++ B-tree writer reference buffer.
-// Preserved side-by-side with Telos-backed Buffer for Wave 3 differential testing
-// (and sharing the exact legacy C++ writer core used when LITE3CPP_USE_TELOS=OFF).
+// Pure legacy C++ B-tree writer test-only reference oracle.
 class BufferLegacy {
 public:
   BufferLegacy() noexcept = default;
@@ -148,10 +206,6 @@ private:
   size_t m_used_size = 0;
 };
 
-// ============================================================================
-// Wave 4: Pure Legacy C++ B-Tree Iterator & JSON Serialization Oracles
-// ============================================================================
-
 struct LegacyIterEntry {
   std::string_view key;
   size_t value_offset = 0;
@@ -168,4 +222,4 @@ std::string to_json_string_legacy(const uint8_t *base, size_t bound,
 
 } // namespace lite3cpp::legacy
 
-#endif // LITE3CPP_LEGACY_ORACLE_HPP
+#endif // MORPHE_TEST_LEGACY_ORACLE_HPP

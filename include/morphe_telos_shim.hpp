@@ -1,8 +1,6 @@
 #ifndef MORPHE_TELOS_SHIM_HPP
 #define MORPHE_TELOS_SHIM_HPP
 
-#ifdef LITE3CPP_USE_TELOS
-
 #include "morphe_telos.h"
 
 #include <cstddef>
@@ -912,7 +910,5 @@ inline IterBatchResult iter_next_typed_batch(const uint8_t* base,
 }
 
 } // namespace lite3cpp::telos_shim
-
-#endif // LITE3CPP_USE_TELOS
 
 #endif // MORPHE_TELOS_SHIM_HPP

@@ -11,18 +11,13 @@ usage() {
 Usage: ./bootstrap.sh [OPTIONS]
 
 Configure, build, and test Project Morphe in a single command.
+The Z3-verified Telos 9-module core is mandatory on main (see the 'legacy-cpp'
+branch for the historical pure C++20 fallback).
 
 Options:
-  --preset <default|auto|cpp-only>   Select CMake preset (default: default)
-  --auto                             Shorthand for --preset auto (MORPHE_USE_TELOS=AUTO)
-  --cpp-only                         Shorthand for --preset cpp-only (MORPHE_USE_TELOS=OFF)
-  --no-test                          Skip running CTest after building
-  -h, --help                         Show this help message and exit
-
-Presets:
-  default   Release build requiring the Z3-verified Telos 9-module core (build-default/)
-  auto      Release build auto-enabling Telos when available, else C++20 fallback (build-auto/)
-  cpp-only  Release build using pure C++20 fallback without Telos (build-cpp/)
+  --preset <default>   Select CMake preset (default: default)
+  --no-test            Skip running CTest after building
+  -h, --help           Show this help message and exit
 EOF
 }
 
@@ -30,7 +25,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --preset)
             if [[ $# -lt 2 ]]; then
-                echo "Error: --preset requires an argument (default|auto|cpp-only)" >&2
+                echo "Error: --preset requires an argument (default)" >&2
                 exit 1
             fi
             PRESET="$2"
@@ -40,13 +35,9 @@ while [[ $# -gt 0 ]]; do
             PRESET="${1#*=}"
             shift
             ;;
-        --auto)
-            PRESET="auto"
-            shift
-            ;;
-        --cpp-only)
-            PRESET="cpp-only"
-            shift
+        --auto|--cpp-only)
+            echo "Error: '$1' is not supported on main (the Z3-verified Telos core is mandatory). Check out the 'legacy-cpp' branch for the pure C++20 fallback." >&2
+            exit 1
             ;;
         --no-test)
             RUN_TESTS=0
@@ -67,18 +58,9 @@ done
 case "${PRESET}" in
     default)
         BUILD_DIR="build-default"
-        USE_TELOS="ON"
-        ;;
-    auto)
-        BUILD_DIR="build-auto"
-        USE_TELOS="AUTO"
-        ;;
-    cpp-only)
-        BUILD_DIR="build-cpp"
-        USE_TELOS="OFF"
         ;;
     *)
-        echo "Error: invalid preset '${PRESET}'. Expected one of: default, auto, cpp-only." >&2
+        echo "Error: invalid preset '${PRESET}'. Expected: default (use the 'legacy-cpp' branch for C++20 fallback)." >&2
         exit 1
         ;;
 esac
@@ -109,7 +91,7 @@ else
     cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/${BUILD_DIR}" \
         -DCMAKE_BUILD_TYPE=Release \
         -DMORPHE_BUILD_TESTS=ON \
-        -DMORPHE_USE_TELOS="${USE_TELOS}"
+        -DMORPHE_USE_TELOS=ON
 
     echo "==> Building Project Morphe (${BUILD_DIR})..."
     cmake --build "${ROOT_DIR}/${BUILD_DIR}" --parallel "$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
@@ -120,11 +102,7 @@ else
     fi
 fi
 
-if grep -q "morphe_telos_differential_test" "${ROOT_DIR}/${BUILD_DIR}/CTestTestfile.cmake" 2>/dev/null; then
-    CORE_STATUS="Telos Z3-verified 9-module core"
-else
-    CORE_STATUS="Pure C++20 fallback"
-fi
+CORE_STATUS="Telos Z3-verified 9-module core"
 
 if [[ "${RUN_TESTS}" -eq 1 ]]; then
     TEST_STATUS="passed"
