@@ -45,6 +45,10 @@ Verify the Telos workspace standalone at any time:
 telos ws verify --dir telos
 ```
 
+## Assurance Scope
+
+All 78 Telos functions are memory/bounds-safe (3,390 VCs, 0 failed). 3 carry `strong` functional contracts, 7 `partial`, 68 safety-only, so byte-level codec correctness rests on tests and parity checks rather than proofs. Trusted, not proven: ~8.1k LOC of C++ wrapper and fallback code. See [ASSURANCE.md](https://github.com/jasoncoposky/project_dendron/blob/main/docs/ASSURANCE.md).
+
 ## Features
 *   **Z3-Verified Telos Core (`telos/`)**: Formal bounds, alignment, and memory-safety contracts proved by Z3 and compiled directly to LLVM 18 `-O3` + LTO native static archives.
 *   **Modern C++20 Zero-Copy API**: Include `<morphe/morphe.hpp>` (`namespace morphe`, `morphe::Buffer`, `morphe::BufferView`, `morphe::Document`, `morphe::Value`, `morphe::Object`, `morphe::Array`, `morphe::json`, `morphe::utils`, `morphe::literals`) with compile-time key hashing (`"key"_hk`).
